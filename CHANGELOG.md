@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.1] - 2026-12-17
+
+- Documentation and metadata correction release; runtime code is unchanged from 0.2.0.
+- README now states the accurate GitHub/npm publication status, explains how `dsh-lazy-skills` and `dsh-lazy-tools-lite` work together, and records that the real profile already has `skill_search` in lazy-tools-lite `noDefer`.
+- Added the complete coexistence configuration, old-session hydration behavior and compaction/schema limits to the published README. 0.2.0 remains an earlier release with outdated publication-status wording.
+
 ## [0.2.0] - 2026-12-17
 
 - Added `skill_search` with deterministic ranking, per-agent cached search, prefix filter, limit clamping, description truncation, honest empty results and a 2000-character output budget.

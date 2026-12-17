@@ -4,7 +4,9 @@ Standalone DeepSeek Harness companion plugin that replaces the model-visible ski
 
 ## Status
 
-Version 0.2.0. Implemented and verified in an isolated virtual DSH, then installed into the real profile on 2026-12-17 (local `link:` dependency, backup `package.json.bak-dsh-lazy-skills-20261217-010200`). **Restart DeepSeek Harness for the plugin to take effect in the running app.** Published on GitHub (https://github.com/blmugknj/dsh-lazy-skills, release v0.2.0) and npm (dsh-lazy-skills@0.2.0). **2026-12-17 hydration fix:** pre-step now restores per-agent entries from the newest visible `skill-catalog` in an existing session when the cache is empty after a restart; new catalog injections still override it. Restart the app once more to load this fix.
+**Version 0.2.1** (documentation/metadata correction over 0.2.0; the runtime code is unchanged). Published on GitHub (https://github.com/blmugknj/dsh-lazy-skills, release v0.2.1) and npm (`dsh-lazy-skills@0.2.1`).
+
+On the maintainer machine this package is installed into the real profile through the local `link:` dependency and verified in fresh and resumed sessions after restart. In that profile `dsh-lazy-tools-lite` already has `skill_search` in its `noDefer` list (see below). Restart DeepSeek Harness after installing or upgrading the plugin.
 
 ## Configuration
 
@@ -18,8 +20,9 @@ Version 0.2.0. Implemented and verified in an isolated virtual DSH, then install
 
 ## Behavior
 
-- Only messages with `source.kind === 'skill-catalog'` are rewritten. `content` becomes one 190-character-ish text hint; message role/id/source/metadata stay unchanged.
+- Only messages with `source.kind === 'skill-catalog'` are rewritten. `content` becomes one short text hint (~190 characters); message role/id/source/metadata stay unchanged.
 - `source.entries` is copied into a bounded per-agent LRU cache (128 agents). `skill_search` reads that cache only; it never returns skill bodies.
+- Old sessions after an app restart are hydrated from the newest visible `skill-catalog` session event when the host does not re-inject the catalog; a new catalog injection still overrides the hydrated snapshot, and malformed sessions fail open.
 - `skill_search` accepts `queries` (up to 5 keywords), `limit` (integer, default `maxResults`, max 20), and `namePrefix`. Ranking is deterministic: exact normalized name, name prefix, name substring, then description/keyword hit count, then name order. Names normalize case, hyphens, underscores, and spaces.
 - Results omit the skill body and truncate descriptions; total rendered text is budgeted to at most 2000 characters. Empty cache, empty catalog, and no-match cases return explicit messages instead of inventing names.
 - Reject decisions, missing catalogs, disabled mode, tool registration failure and rewrite errors fail open and return the original decision.
@@ -34,9 +37,20 @@ await tools.skill_search({ namePrefix: 'office' })
 
 Then call the official skill loader with an exact returned name: `skill({ name: 'exact-name' })`.
 
-## Coexistence with dsh-lazy-tools-lite
+## Relationship with `dsh-lazy-tools-lite`
 
-With `dsh-lazy-tools-lite`'s default `Defer(*)`, `skill_search` is hidden from the model tool surface while `catalog` compression is still active. Add `skill_search` to the row's `noDefer` list. Because writing either `defer` or `noDefer` replaces lazy-tools-lite's shipped preset, restate `defer: ['Defer(*)']` and every resident tool you want visible:
+The two plugins are complementary but independent (no code or package dependency between them):
+
+- `dsh-lazy-tools-lite` masks long-tail **tool schemas** and provides `tool_search` / `defer_execute_tool` to reveal them on demand.
+- `dsh-lazy-skills` compresses the **skill catalog** and provides `skill_search` to discover skills on demand; the official `skill` tool still loads full instructions.
+- Their context savings stack, but there is one required configuration interaction: `dsh-lazy-tools-lite`'s default `Defer(*)` treats `skill_search` as an ordinary tool and hides it. While the skill catalog stays compressed, the model would then have no skill discovery tool. Add `skill_search` to the lazy-tools-lite row's `noDefer` list.
+- On the maintainer machine's real profile, `skill_search` has already been added to `dsh-lazy-tools-lite.noDefer` in `~/.dsh/profiles/desktop/cordis.patch.yml` (backup: `cordis.patch.yml.bak-dsh-lazy-skills-20261217-010500`).
+- If either plugin is removed, the other still works. If lazy-tools-lite settings are reapplied, keep `skill_search` in `noDefer`.
+- Verified in an isolated virtual DSH: with default lazy-tools-lite, `skill_search` was absent while `tool_search`/`defer_execute_tool` were present; after the config below, all were present and two consecutive turns showed one catalog and no errors. Deep PTC coexistence was also verified (`run_code`, `deep_ptc_tools`, typed `skill_search`).
+
+### Required lazy-tools-lite config
+
+Because writing either `defer` or `noDefer` replaces lazy-tools-lite's shipped preset, restate `defer: ['Defer(*)']` and every resident tool you want visible:
 
 ```yaml
 - id: lazy-tools-lite
@@ -65,7 +79,7 @@ With `dsh-lazy-tools-lite`'s default `Defer(*)`, `skill_search` is hidden from t
       - skill_search
 ```
 
-Adding only `noDefer: ['skill_search']` does not keep masking: it replaces the preset and leaves `defer` empty. The config above was verified in an isolated virtual DSH: before it, `skill_search` was absent while `tool_search`/`defer_execute_tool` were present; after it, all three were present and `tool_search`/`defer_execute_tool` stayed available.
+Adding only `noDefer: ['skill_search']` does not keep masking: it replaces the preset and leaves `defer` empty.
 
 ## Development
 
@@ -74,14 +88,10 @@ node --check index.js
 node test/unit.test.mjs
 ```
 
-## Limits
+## Limits and verification notes
 
-- **Old sessions after restart:** if the host does not re-inject the catalog, the pre-step listener now scans visible session events (`surface.nodes`) for the latest `skill-catalog` and hydrates the per-agent cache. Hidden older catalogs are ignored; malformed sessions fail open and remain `cache: missing`. Restart is required to pick up this code update.
 - Deep PTC's SDK type renderer does not support `minimum`/`maximum` JSON-schema keywords; including them degrades the whole tool's argument type to `unknown`. `limit` is therefore clamped inside `execute`. Schema serialization is about 579 characters.
-- Deep PTC compaction: three real `/compact` runs (including after catalog update/changes) kept the catalog at 190 characters; PTC re-issued an `update` catalog after compaction and the pre-step listener rewrote it again. The rebase branch in `context-modules.mjs:94-96` still re-renders from `entries` when a surviving catalog has `update`/`changes`, so this remains a guarded edge to watch on future DSH/Deep PTC upgrades.
-- Credentialed virtual-DSH tests on 2026-12-17 passed standard mode (model called `skill_search` then `skill`, `/phase0-probe-skill`, follow-up turn) and Deep PTC mode (two `run_code` calls dispatching `skill_search` and `skill`).
-- Real-profile installation requires an app restart to load the plugin; no restart was performed by the installer. Publishing npm/GitHub is still pending explicit approval.
-
-## Design references
-
-See `phase0-lazy-skills-发现与计划.md` in the workspace for Phase 0 findings.
+- Deep PTC compaction: three real `/compact` runs (including after catalog update/changes) kept the catalog at 190 characters; PTC re-issued an `update` catalog after compaction and the pre-step listener rewrote it again. The rebase branch in `context-modules.mjs:94-96` still re-renders from `entries` when a surviving catalog has `update`/`changes`; watch it on future DSH/Deep PTC upgrades.
+- Credentialed virtual-DSH tests passed standard mode (model called `skill_search` then `skill`, `/phase0-probe-skill`, follow-up turn) and Deep PTC mode (two `run_code` calls dispatching `skill_search` and `skill`).
+- The 25 unit tests cover catalog rewriting, metadata preservation, disabled/reject/no-op paths, cache isolation/LRU, `skill_search` ranking/limits/truncation/empty results/output budget, schema size, registration fail-open and old-session hydration.
+- Release history: 0.2.0 was the first npm/GitHub release; its package README had stale publication-status wording and its Git tag predates the final README correction. 0.2.1 is the documentation-corrected release and the recommended version.
