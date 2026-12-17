@@ -1,0 +1,51 @@
+{
+  "name": "dsh-lazy-skills",
+  "version": "0.2.0",
+  "description": "Context-efficient skill catalogs for DeepSeek Harness: keeps only a short discovery hint in the model-visible catalog and preserves structured skill entries for consumers.",
+  "license": "MIT",
+  "author": "dsh-lazy-skills contributors",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "skills",
+    "lazy-loading",
+    "context-optimization"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=20",
+    "dsh": "^0.3.0-rc.2"
+  },
+  "scripts": {
+    "test": "node test/unit.test.mjs",
+    "check": "node --check index.js"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/blmugknj/dsh-lazy-skills.git"
+  },
+  "homepage": "https://github.com/blmugknj/dsh-lazy-skills#readme",
+  "bugs": {
+    "url": "https://github.com/blmugknj/dsh-lazy-skills/issues"
+  }
+}

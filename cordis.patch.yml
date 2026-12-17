@@ -1,0 +1,4 @@
+# Inserts the lazy-skills row. No config means the shipped defaults.
+- insert:
+    - id: lazy-skills
+      name: dsh-lazy-skills

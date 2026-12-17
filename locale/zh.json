@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Skill 目录懒加载",
+    "description": "把固定注入的 skill 目录压缩成一条短提示，同时保留结构化 entries 供其他消费者读取。",
+    "detail": "README.md"
+  }
+}
