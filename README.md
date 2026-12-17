@@ -4,7 +4,7 @@ Standalone DeepSeek Harness companion plugin that replaces the model-visible ski
 
 ## Status
 
-Version 0.2.0. Implemented and verified in an isolated virtual DSH, then installed into the real profile on 2026-12-17 (local `link:` dependency, backup `package.json.bak-dsh-lazy-skills-20261217-010200`). **Restart DeepSeek Harness for the plugin to take effect in the running app.** Not published to npm/GitHub yet. **2026-12-17 hydration fix:** pre-step now restores per-agent entries from the newest visible `skill-catalog` in an existing session when the cache is empty after a restart; new catalog injections still override it. Restart the app once more to load this fix.
+Version 0.2.0. Implemented and verified in an isolated virtual DSH, then installed into the real profile on 2026-12-17 (local `link:` dependency, backup `package.json.bak-dsh-lazy-skills-20261217-010200`). **Restart DeepSeek Harness for the plugin to take effect in the running app.** Published on GitHub: https://github.com/blmugknj/dsh-lazy-skills (release v0.2.0). npm publication is pending a valid npm registry token (existing token is rejected with 401/404). **2026-12-17 hydration fix:** pre-step now restores per-agent entries from the newest visible `skill-catalog` in an existing session when the cache is empty after a restart; new catalog injections still override it. Restart the app once more to load this fix.
 
 ## Configuration
 
