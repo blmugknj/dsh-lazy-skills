@@ -4,26 +4,28 @@ Standalone DeepSeek Harness companion plugin that replaces the model-visible ski
 
 ## Status
 
-**Version 0.2.1** (documentation/metadata correction over 0.2.0; the runtime code is unchanged). Published on GitHub (https://github.com/blmugknj/dsh-lazy-skills, release v0.2.1) and npm (`dsh-lazy-skills@0.2.1`).
+**Version 0.2.2** — compatibility, robustness and search-quality update for DSH 0.3.0-rc.4 and Deep PTC 2.9.9. Published on GitHub (https://github.com/blmugknj/dsh-lazy-skills, release v0.2.2) and npm (`dsh-lazy-skills@0.2.2`).
 
-On the maintainer machine this package is installed into the real profile through the local `link:` dependency and verified in fresh and resumed sessions after restart. In that profile `dsh-lazy-tools-lite` already has `skill_search` in its `noDefer` list (see below). Restart DeepSeek Harness after installing or upgrading the plugin.
+On the maintainer machine this package is installed into the real profile through the local `link:` dependency. In that profile `dsh-lazy-tools-lite` already has `skill_search` in its `noDefer` list (see below). Restart DeepSeek Harness after installing or upgrading the plugin.
 
 ## Configuration
+
+The plugin exports a dependency-free standard `Config` schema (`~standard.validate`) that fills defaults and rejects unknown keys or invalid values.
 
 | Key | Default | Description |
 |---|---:|---|
 | `enabled` | `true` | `false` skips registration and leaves every pre-step message untouched. |
-| `maxResults` | `8` | Default `skill_search` result count (clamped 1-20). |
+| `maxResults` | `8` | Default `skill_search` result count (1-20). |
 | `descriptionMaxLength` | `140` | Per-result description truncation (20-500). |
 | `searchTool` | `true` | Register `skill_search`. When `false`, catalog compression is also disabled so the model never sees a hint for a missing tool. |
 | `debug` | `false` | Logs rewrite counts and error summaries only. |
 
 ## Behavior
 
-- Only messages with `source.kind === 'skill-catalog'` are rewritten. `content` becomes one short text hint (~190 characters); message role/id/source/metadata stay unchanged.
+- Only messages with `source.kind === 'skill-catalog'` are rewritten. `content` becomes one short hint (**143 characters** for 78 skills; no `<available_skills>` block); message role/id/source/metadata stay unchanged.
 - `source.entries` is copied into a bounded per-agent LRU cache (128 agents). `skill_search` reads that cache only; it never returns skill bodies.
-- Old sessions after an app restart are hydrated from the newest visible `skill-catalog` session event when the host does not re-inject the catalog; a new catalog injection still overrides the hydrated snapshot, and malformed sessions fail open.
-- `skill_search` accepts `queries` (up to 5 keywords), `limit` (integer, default `maxResults`, max 20), and `namePrefix`. Ranking is deterministic: exact normalized name, name prefix, name substring, then description/keyword hit count, then name order. Names normalize case, hyphens, underscores, and spaces.
+- If the cache is missing, both `agent/pre-step` and `skill_search.execute` can hydrate from the newest visible `skill-catalog` session event (`exec.agent.session`); a new catalog injection still overrides the hydrated snapshot, and malformed sessions fail open.
+- `skill_search` accepts `queries` (up to 5 keywords), `limit` (integer, default `maxResults`, max 20), and `namePrefix`. Ranking is deterministic: exact normalized name, name prefix, name substring, description/keyword hit count, then one-edit fuzzy fallback for Latin tokens, then name order. Names normalize case, hyphens, underscores, and spaces; queries split camelCase and support Chinese/multi-word tokens.
 - Results omit the skill body and truncate descriptions; total rendered text is budgeted to at most 2000 characters. Empty cache, empty catalog, and no-match cases return explicit messages instead of inventing names.
 - Reject decisions, missing catalogs, disabled mode, tool registration failure and rewrite errors fail open and return the original decision.
 - User-invoked `/skill` messages (`skill-invocation`) and ordinary messages are never touched.
@@ -32,6 +34,7 @@ On the maintainer machine this package is installed into the real profile throug
 
 ```js
 await tools.skill_search({ queries: ['pdf', 'table'], limit: 5 })
+await tools.skill_search({ queries: ['PDFTools'], limit: 5 })
 await tools.skill_search({ namePrefix: 'office' })
 ```
 
@@ -90,8 +93,9 @@ node test/unit.test.mjs
 
 ## Limits and verification notes
 
-- Deep PTC's SDK type renderer does not support `minimum`/`maximum` JSON-schema keywords; including them degrades the whole tool's argument type to `unknown`. `limit` is therefore clamped inside `execute`. Schema serialization is about 579 characters.
-- Deep PTC compaction: three real `/compact` runs (including after catalog update/changes) kept the catalog at 190 characters; PTC re-issued an `update` catalog after compaction and the pre-step listener rewrote it again. The rebase branch in `context-modules.mjs:94-96` still re-renders from `entries` when a surviving catalog has `update`/`changes`; watch it on future DSH/Deep PTC upgrades.
-- Credentialed virtual-DSH tests passed standard mode (model called `skill_search` then `skill`, `/phase0-probe-skill`, follow-up turn) and Deep PTC mode (two `run_code` calls dispatching `skill_search` and `skill`).
-- The 25 unit tests cover catalog rewriting, metadata preservation, disabled/reject/no-op paths, cache isolation/LRU, `skill_search` ranking/limits/truncation/empty results/output budget, schema size, registration fail-open and old-session hydration.
-- Release history: 0.2.0 was the first npm/GitHub release; its package README had stale publication-status wording and its Git tag predates the final README correction. 0.2.1 is the documentation-corrected release and the recommended version.
+- **Old sessions:** a session whose history already contains a full catalog from before this plugin (or from before installation) keeps that historical full message until the host compacts it or a new session starts. New standard and Deep PTC sessions in DSH 0.3.0-rc.4 / Deep PTC 2.9.9 both produced the 143-character hint with `source.entries` intact.
+- **Deep PTC compaction:** a real `/compact` on DSH 0.3.0-rc.4 / Deep PTC 2.9.9 compressed 15 history items (~20,129 tokens) and the subsequent catalog stayed at 143 characters with 29 entries. The rebase branch in `context-modules.mjs:94-96` still remains a regression to watch on future upgrades.
+- **True catalog size measured on this machine:** the full 78-skill `<available_skills>` catalog is 18,654 characters; the new prompt is 143 characters (the previous short prompt was 190 characters, so this release saves another 47 characters per request). Approximate reduction from the full catalog is 18,511 characters (~5.3k tokens at 3.5 chars/token).
+- **Deep PTC schema typing:** `minimum`/`maximum` JSON-schema keywords degrade the whole tool's argument type to `unknown`; `limit` is clamped inside `execute`. Schema serialization remains about 579 characters.
+- **Credentialed virtual-DSH tests:** standard mode and Deep PTC both passed with real model calls; `/phase0-probe-skill`, old-session hydration and mid-session catalog updates were verified. The 28-test unit suite covers rewriting, metadata preservation, cache isolation/LRU, on-demand hydration, search ranking/tokens/fuzzy fallback, truncation, empty results, output budget, schema size, config validation and fail-open paths.
+- Release history: 0.2.0 was the first npm/GitHub release; 0.2.1 corrected its documentation; 0.2.2 is the current code and documentation update.

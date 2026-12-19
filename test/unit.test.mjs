@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { apply, __testing } from '../index.js';
+import { apply, Config, __testing } from '../index.js';
 
 const {
   DEFAULT_CONFIG,
@@ -110,7 +110,7 @@ test('U1/U11: rewrites only catalog content and preserves all metadata', () => {
   assert.deepEqual(rewritten.source, { kind: 'skill-catalog', form: 'catalog', entries });
   assert.equal(rewritten.content.length, 1);
   assert.equal(rewritten.content[0].type, 'text');
-  assert.ok(rewritten.content[0].text.length < 300);
+  assert.ok(rewritten.content[0].text.length < 150);
   assert.match(rewritten.content[0].text, /2 skills/);
   assert.match(rewritten.content[0].text, /skill_search/);
   assert.ok(rewritten.content[0].text.includes('User /skill still works'));
@@ -251,12 +251,12 @@ test('U11: explicit /skill invocation messages are never rewritten', () => {
 });
 
 test('short prompt budget', () => {
-  assert.ok(catalogPrompt(0).length < 300);
-  assert.ok(catalogPrompt(1).length < 300);
-  assert.ok(catalogPrompt(51).length < 300);
+  for (const count of [0, 1, 51, 78]) assert.ok(catalogPrompt(count).length < 150, `prompt for ${count} is ${catalogPrompt(count).length}`);
   assert.match(catalogPrompt(0), /0 skills/);
-  assert.match(catalogPrompt(1), /1 skill,/);
+  assert.match(catalogPrompt(1), /1 skill\)/);
   assert.match(catalogPrompt(51), /51 skills/);
+  assert.match(catalogPrompt(78), /78 skills/);
+  assert.ok(catalogPrompt(78).includes('User /skill still works'));
 });
 
 test('U12: skill_search registration, renderer, and short schema budget', () => {
@@ -472,7 +472,7 @@ test('old-session hydration: a new catalog in the decision overrides the hydrate
   const decision = decisionOf(catalogMessage(newEntries, { id: 'catalog-current' }));
   const out = await harness.run({ agent }, decision);
   assert.notEqual(out, decision);
-  assert.match(out.messages[0].content[0].text, /1 skill,/);
+  assert.match(out.messages[0].content[0].text, /1 skill\)/);
   const fresh = await harness.tool.execute({ queries: ['new'] }, { agent });
   assert.equal(fresh.matches[0].name, 'new-skill');
   const stale = await harness.tool.execute({ queries: ['old'] }, { agent });
@@ -496,4 +496,51 @@ test('old-session hydration: malformed session fails open and no visible catalog
   assert.equal(await harness.run({ agent: noCatalogAgent }, decision), decision);
   const noCatalogResult = await harness.tool.execute({}, { agent: noCatalogAgent });
   assert.equal(noCatalogResult.cache, 'missing');
+});
+
+test('on-demand hydration: skill_search reads visible session catalog without pre-step', async () => {
+  const entries = [{ name: 'office', description: 'Office files' }, { name: 'pdf', description: 'PDF tools' }];
+  const event = { seq: 2, type: 'user/message', data: catalogMessage(entries) };
+  const session = { seq: 3, surface: { nodes: [2] }, eventAt(seq) { return seq === 2 ? event : undefined; } };
+  const agent = { id: 'agent-direct', session };
+  const cache = createCatalogCache();
+  const tool = createSearchTool({ cache, config: resolveConfig() });
+  const result = await tool.execute({ queries: ['office'] }, { agent });
+  assert.equal(result.cache, undefined);
+  assert.equal(result.matches[0].name, 'office');
+  assert.deepEqual(cache.get('agent-direct'), entries);
+  const broken = { id: 'broken-direct', session: { seq: 1, surface: { nodes: [0] }, eventAt() { throw new Error('x'); } } };
+  const empty = await tool.execute({ queries: ['x'] }, { agent: broken });
+  assert.equal(empty.cache, 'missing');
+  const noAgent = await tool.execute({}, {});
+  assert.equal(noAgent.cache, 'missing');
+});
+
+test('search enhancements: camelCase, Chinese multi-word tokens, and one-edit typo fallback', () => {
+  const entries = [
+    { name: 'alpha', description: 'PDF tools for reports' },
+    { name: 'office', description: '办公文档处理与表格' },
+    { name: 'writer', description: 'Writing utilities' },
+  ];
+  const config = resolveConfig({ descriptionMaxLength: 100 });
+  let result = searchCatalog(entries, { queries: ['PDFTools'] }, config);
+  assert.deepEqual(result.matches.map(m => m.name), ['alpha']);
+  result = searchCatalog(entries, { queries: ['办公 文档'] }, config);
+  assert.equal(result.matches[0].name, 'office');
+  result = searchCatalog(entries, { queries: ['offce'] }, config);
+  assert.deepEqual(result.matches.map(m => m.name), ['office']);
+  result = searchCatalog(entries, { queries: ['zzzz'] }, config);
+  assert.equal(result.matches.length, 0);
+});
+
+test('Config standard schema validates values and fills defaults', () => {
+  const schema = Config['~standard'];
+  assert.equal(schema.version, 1);
+  assert.deepEqual(schema.validate({}).value, DEFAULT_CONFIG);
+  assert.deepEqual(schema.validate({ enabled: false, maxResults: 5, descriptionMaxLength: 80, searchTool: false, debug: true }).value, { enabled: false, maxResults: 5, descriptionMaxLength: 80, searchTool: false, debug: true });
+  assert.ok(Array.isArray(schema.validate('bad').issues));
+  assert.ok(schema.validate({ maxResults: 0 }).issues.length > 0);
+  assert.ok(schema.validate({ descriptionMaxLength: 600 }).issues.length > 0);
+  assert.ok(schema.validate({ enabled: 'yes' }).issues.length > 0);
+  assert.ok(schema.validate({ extra: true }).issues.length > 0);
 });

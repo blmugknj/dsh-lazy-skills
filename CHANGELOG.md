@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.2] - 2026-12-19
+
+- Added on-demand cache hydration directly in `skill_search.execute` using the visible session catalog; pre-step hydration remains as a fast path.
+- Search improvements: camelCase tokenization, Chinese/multi-word token matching, one-edit fuzzy fallback for Latin tokens, deterministic ranking preserved.
+- Shortened the hidden-catalog hint to 143 characters for 78 skills (from 190); full 78-skill catalog measured at 18,654 characters.
+- Exported a dependency-free standard `Config` schema with default filling and validation of unknown keys/invalid values.
+- Verified on DSH 0.3.0-rc.4 and Deep PTC 2.9.9: standard/PTC new sessions compress to 143 characters with entries intact, mid-session catalog updates refresh, and a real `/compact` leaves the catalog short. Documented old-session historical catalog caveat.
+- Expanded unit tests from 25 to 28.
+
 ## [0.2.1] - 2026-12-17
 
 - Documentation and metadata correction release; runtime code is unchanged from 0.2.0.

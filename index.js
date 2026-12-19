@@ -35,9 +35,45 @@ export function resolveConfig(raw) {
   };
 }
 
+const CONFIG_SCHEMA = {
+  type: 'object',
+  properties: {
+    enabled: { type: 'boolean', meta: { default: true, description: 'Disable all catalog rewriting and tool registration when false.' } },
+    maxResults: { type: 'integer', meta: { default: 8, description: 'Default skill_search result count (1-20).' } },
+    descriptionMaxLength: { type: 'integer', meta: { default: 140, description: 'Per-result description truncation (20-500).' } },
+    searchTool: { type: 'boolean', meta: { default: true, description: 'Register skill_search; false also disables catalog compression.' } },
+    debug: { type: 'boolean', meta: { default: false, description: 'Log rewrite counts and error summaries only.' } },
+  },
+  additionalProperties: false,
+};
+
+export const Config = {
+  ...CONFIG_SCHEMA,
+  type: 'object',
+  dict: CONFIG_SCHEMA.properties,
+  meta: { default: {} },
+  toJSON() { return CONFIG_SCHEMA; },
+  '~standard': {
+    version: 1,
+    vendor: 'dsh-lazy-skills',
+    validate(value) {
+      const input = value === undefined || value === null ? {} : value;
+      if (typeof input !== 'object' || Array.isArray(input)) return { issues: [{ message: 'config must be an object', path: [] }] };
+      const issues = [];
+      const known = new Set(Object.keys(DEFAULT_CONFIG));
+      for (const key of Object.keys(input)) if (!known.has(key)) issues.push({ message: `unknown config key "${key}"`, path: [key] });
+      for (const key of ['enabled', 'searchTool', 'debug']) if (input[key] !== undefined && typeof input[key] !== 'boolean') issues.push({ message: `${key} must be a boolean`, path: [key] });
+      if (input.maxResults !== undefined && (!Number.isInteger(input.maxResults) || input.maxResults < 1 || input.maxResults > MAX_RESULTS_LIMIT)) issues.push({ message: `maxResults must be an integer between 1 and ${MAX_RESULTS_LIMIT}`, path: ['maxResults'] });
+      if (input.descriptionMaxLength !== undefined && (!Number.isInteger(input.descriptionMaxLength) || input.descriptionMaxLength < MIN_DESCRIPTION_MAX_LENGTH || input.descriptionMaxLength > MAX_DESCRIPTION_MAX_LENGTH)) issues.push({ message: `descriptionMaxLength must be an integer between ${MIN_DESCRIPTION_MAX_LENGTH} and ${MAX_DESCRIPTION_MAX_LENGTH}`, path: ['descriptionMaxLength'] });
+      if (issues.length > 0) return { issues };
+      return { value: resolveConfig(input) };
+    },
+  },
+};
+
 export function catalogPrompt(count) {
   const label = `${count} skill${count === 1 ? '' : 's'}`;
-  return `Skill catalog: ${label}, hidden from context. Call skill_search({ queries: ["keyword"] }) to discover, then skill({ name: "exact-name" }) to load full instructions. User /skill still works.`;
+  return `Skill catalog hidden (${label}). Use skill_search({queries:["kw"]}) to find a skill, then skill({name:"exact-name"}). User /skill still works.`;
 }
 
 export function agentCacheKey(agent) {
@@ -113,8 +149,35 @@ export function normalizeName(value) {
   return String(value).toLowerCase().replace(/[-_\s]+/g, '');
 }
 
+function splitCamel(value) {
+  return String(value).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
+}
+
 function tokens(value) {
-  return String(value).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return splitCamel(value).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+function editDistanceAtMostOne(left, right) {
+  const a = Array.from(left);
+  const b = Array.from(right);
+  if (Math.abs(a.length - b.length) > 1) return false;
+  if (a.length === b.length) {
+    let differences = 0;
+    for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i] && ++differences > 1) return false;
+    return differences <= 1;
+  }
+  const longer = a.length > b.length ? a : b;
+  const shorter = a.length > b.length ? b : a;
+  let i = 0;
+  let j = 0;
+  let skipped = false;
+  while (i < longer.length && j < shorter.length) {
+    if (longer[i] === shorter[j]) { i += 1; j += 1; continue; }
+    if (skipped) return false;
+    skipped = true;
+    i += 1;
+  }
+  return true;
 }
 
 export function clipDescription(value, maxLength) {
@@ -127,6 +190,7 @@ function scoreEntry(entry, queries) {
   const name = entry.name.toLowerCase();
   const normalized = normalizeName(entry.name);
   const description = entry.description.toLowerCase();
+  const words = tokens(`${entry.name} ${entry.description}`);
   let best = { tier: Number.POSITIVE_INFINITY, hits: 0 };
   for (const query of queries) {
     const normalizedQuery = normalizeName(query);
@@ -139,7 +203,15 @@ function scoreEntry(entry, queries) {
     else {
       const terms = tokens(query);
       hits = terms.reduce((count, term) => count + (description.includes(term) || name.includes(term) ? 1 : 0), 0);
-      if (hits > 0) tier = 3;
+      if (hits > 0) {
+        tier = 3;
+      } else {
+        const fuzzyHits = terms.reduce((count, term) => {
+          if (!/^[a-z0-9]+$/i.test(term) || term.length < 4) return count;
+          return count + (words.some(word => word.length >= 4 && editDistanceAtMostOne(term, word)) ? 1 : 0);
+        }, 0);
+        if (fuzzyHits > 0) { tier = 4; hits = fuzzyHits; }
+      }
     }
     if (tier < best.tier || (tier === best.tier && hits > best.hits)) best = { tier, hits };
   }
@@ -230,7 +302,16 @@ export function createSearchTool({ cache, config } = {}) {
     },
     execute: async (args, exec) => {
       const key = agentCacheKey(exec?.agent);
-      const entries = key === undefined ? undefined : cache?.get(key);
+      if (key === undefined) return searchCatalog(undefined, args, settings);
+      let entries = cache?.get(key);
+      if (entries === undefined) {
+        try {
+          hydrateCatalogCache(cache, key, exec?.agent?.session);
+          entries = cache?.get(key);
+        } catch {
+          entries = undefined;
+        }
+      }
       return searchCatalog(entries, args, settings);
     },
   };
