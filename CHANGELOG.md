@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1] - 2026-12-24
+
+- Added an installation/upgrade/uninstall section, feedback entry point and CI/npm badges to README; added concise Chinese README (`README.zh.md`, included in the npm package).
+- Corrected the coexistence note: `dsh-lazy-tools-lite@0.2.2` already supports DSH 0.4 alpha; 0.2.1 users should upgrade it separately.
+- Added GitHub bug report and feature request issue templates; verified installing `dsh-lazy-skills` from the npm registry into an isolated profile with the desktop DSH CLI.
+- Runtime code is unchanged from 0.3.0; 29 unit tests pass.
+
 ## [0.3.0] - 2026-12-24
 
 - Widened `engines.dsh` to `^0.3.0-rc.2 || >=0.4.0-alpha.1 <0.5.0-0` so DSH 0.4.0-alpha.1 no longer refuses the plugin; DSH 0.3.0-rc.4 support retained.

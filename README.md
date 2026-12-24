@@ -1,10 +1,15 @@
 # dsh-lazy-skills
 
+[![CI](https://github.com/blmugknj/dsh-lazy-skills/actions/workflows/ci.yml/badge.svg)](https://github.com/blmugknj/dsh-lazy-skills/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/dsh-lazy-skills)](https://www.npmjs.com/package/dsh-lazy-skills)
+
+English | [中文说明](./README.zh.md)
+
 Standalone DeepSeek Harness companion plugin that replaces the model-visible skill catalog with a short hint and registers a lightweight `skill_search` tool for on-demand discovery. Official `skill({ name })` still loads full instructions; `source.entries` stays intact for UI and other consumers.
 
 ## Status
 
-**Version 0.3.0** — DSH 0.4.0-alpha.1 compatibility update (standard mode verified) while retaining DSH 0.3.0-rc.4 / Deep PTC 2.9.9 support. Published on GitHub (https://github.com/blmugknj/dsh-lazy-skills, release v0.3.0) and npm (`dsh-lazy-skills@0.3.0`).
+**Version 0.3.1** — installation/feedback documentation and discovery update; runtime code is unchanged from 0.3.0. Supports DSH 0.4.0-alpha.1 standard mode and retains DSH 0.3.0-rc.4 / Deep PTC 2.9.9 support. Published on GitHub (https://github.com/blmugknj/dsh-lazy-skills, release v0.3.1) and npm (`dsh-lazy-skills@0.3.1`).
 
 On the maintainer machine this package is installed into the real profile through the local `link:` dependency. In that profile `dsh-lazy-tools-lite` already has `skill_search` in its `noDefer` list (see below). Restart DeepSeek Harness after installing or upgrading the plugin.
 
@@ -17,7 +22,20 @@ On the maintainer machine this package is installed into the real profile throug
 | DSH 0.4.0-alpha.1 + Deep PTC 3.0.1 | **Blocked upstream:** Deep PTC 3.0.1's `supportsHost` accepts only `-rc.N` DSH versions and rejects 0.4.0-alpha.1; the `deep-ptc` preset is unavailable there. Retest when Deep PTC publishes 0.4-alpha support. |
 | Deep PTC 3.0.1 on DSH 0.3.0-rc.4 | Deep PTC 3.0.1 is the latest npm release (`engines.dsh >=0.3.0-rc.1`); our pre-step/catalog code is unchanged and expected to work, but the 0.4-alpha test run used standard mode because of the upstream limit above. |
 
-Engine range: `^0.3.0-rc.2 || >=0.4.0-alpha.1 <0.5.0-0`. Note: `dsh-lazy-tools-lite@0.2.1` still declares `^0.3.0-rc.2`, so it must be updated separately before using it on 0.4 alpha; this plugin works without it.
+Engine range: `^0.3.0-rc.2 || >=0.4.0-alpha.1 <0.5.0-0`. `dsh-lazy-tools-lite@0.2.2` now supports DSH 0.4 alpha as well (`^0.3.0-rc.2 || ^0.4.0-alpha.1`); if you still have 0.2.1, upgrade it separately before using both on 0.4 alpha. This plugin works without it.
+
+## Install
+
+- **Desktop app:** open **Settings → Plugins → Add plugin**, choose the npm package or a local checkout/tarball, then restart DSH.
+- **CLI (verified on an isolated profile):** `dsh plugin --profile <profile> add dsh-lazy-skills` (for example `--profile desktop`). Add a version such as `dsh-lazy-skills@0.3.1` to pin one. The bundle patch inserts the `lazy-skills` row and adds the bundle to the profile.
+- **Upgrade:** run the same add command with `dsh-lazy-skills@latest`, or update through Settings → Plugins, then restart. Back up `~/.dsh/profiles/<profile>/package.json` before any manual profile edit.
+- **Uninstall:** disable/remove it in Settings → Plugins, or remove `dsh-lazy-skills` from the profile's `dependencies` and `dsh.profile.bundles`, then restart. No other files need cleanup.
+- **If using `dsh-lazy-tools-lite`:** put `skill_search` in its `noDefer` list before restarting (see the full config below). Restart is required after install or upgrade.
+- **Quick check:** after restart, call `skill_search({ queries: ["office"] })` and then `skill({ name: "office" })`.
+
+## Feedback
+
+Bug reports and missing cases are welcome at https://github.com/blmugknj/dsh-lazy-skills/issues/new/choose (templates ask for DSH version, plugin version, relevant config and logs). Please redact API keys and private session content. There are no external users' reports yet; feedback will drive the next priority.
 
 ## Configuration
 
@@ -109,4 +127,4 @@ node test/unit.test.mjs
 - **True catalog size measured on this machine:** the full 78-skill `<available_skills>` catalog is 18,654 characters; the new prompt is 143 characters (the previous short prompt was 190 characters, so this release saves another 47 characters per request). Approximate reduction from the full catalog is 18,511 characters (~5.3k tokens at 3.5 chars/token).
 - **Deep PTC schema typing:** `minimum`/`maximum` JSON-schema keywords degrade the whole tool's argument type to `unknown`; `limit` is clamped inside `execute`. Schema serialization remains about 579 characters.
 - **Credentialed virtual-DSH tests:** standard mode and Deep PTC both passed with real model calls; `/phase0-probe-skill`, old-session hydration and mid-session catalog updates were verified. The 28-test unit suite covers rewriting, metadata preservation, cache isolation/LRU, on-demand hydration, search ranking/tokens/fuzzy fallback, truncation, empty results, output budget, schema size, config validation and fail-open paths.
-- Release history: 0.2.0 was the first npm/GitHub release; 0.2.1 corrected its documentation; 0.2.2 added code optimizations; 0.3.0 widens `engines.dsh` for DSH 0.4.0-alpha.1 standard mode and records the upstream Deep PTC 3.0.1 limitation.
+- Release history: 0.2.0 was the first npm/GitHub release; 0.2.1 corrected its documentation; 0.2.2 added code optimizations; 0.3.0 widened `engines.dsh` for DSH 0.4.0-alpha.1 standard mode; 0.3.1 adds installation/feedback docs, Chinese README and issue templates (runtime unchanged).

@@ -549,5 +549,5 @@ test('Config standard schema validates values and fills defaults', () => {
 test('package engines accept DSH 0.3 rc and 0.4 alpha', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.engines.dsh, '^0.3.0-rc.2 || >=0.4.0-alpha.1 <0.5.0-0');
-  assert.equal(pkg.version, '0.3.0');
+  assert.equal(pkg.version, '0.3.1');
 });

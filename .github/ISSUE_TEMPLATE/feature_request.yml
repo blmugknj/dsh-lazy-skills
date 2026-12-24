@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest an improvement or new use case for dsh-lazy-skills
+title: "[Feature] "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: "What are you trying to do, and what is missing or inefficient today?"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: input
+    id: environment
+    attributes:
+      label: DSH version / mode / plugin version
+      placeholder: "e.g. 0.4.0-alpha.1, standard, 0.3.1"
