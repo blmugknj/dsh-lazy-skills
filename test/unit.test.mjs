@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { apply, Config, __testing } from '../index.js';
@@ -543,4 +544,10 @@ test('Config standard schema validates values and fills defaults', () => {
   assert.ok(schema.validate({ descriptionMaxLength: 600 }).issues.length > 0);
   assert.ok(schema.validate({ enabled: 'yes' }).issues.length > 0);
   assert.ok(schema.validate({ extra: true }).issues.length > 0);
+});
+
+test('package engines accept DSH 0.3 rc and 0.4 alpha', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.engines.dsh, '^0.3.0-rc.2 || >=0.4.0-alpha.1 <0.5.0-0');
+  assert.equal(pkg.version, '0.3.0');
 });

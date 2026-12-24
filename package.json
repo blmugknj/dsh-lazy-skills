@@ -1,6 +1,6 @@
 {
   "name": "dsh-lazy-skills",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Context-efficient skill catalogs for DeepSeek Harness: keeps only a short discovery hint in the model-visible catalog and preserves structured skill entries for consumers.",
   "license": "MIT",
   "author": "dsh-lazy-skills contributors",
@@ -15,7 +15,7 @@
   "type": "module",
   "engines": {
     "node": ">=20",
-    "dsh": "^0.3.0-rc.2"
+    "dsh": "^0.3.0-rc.2 || >=0.4.0-alpha.1 <0.5.0-0"
   },
   "scripts": {
     "test": "node test/unit.test.mjs",

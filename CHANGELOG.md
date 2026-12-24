@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.0] - 2026-12-24
+
+- Widened `engines.dsh` to `^0.3.0-rc.2 || >=0.4.0-alpha.1 <0.5.0-0` so DSH 0.4.0-alpha.1 no longer refuses the plugin; DSH 0.3.0-rc.4 support retained.
+- Verified DSH 0.4.0-alpha.1 standard mode with real model calls: `skill_search` → official `skill`, explicit `/skill` message, mid-session catalog update and resumed-session hydration. Catalog 142 characters for 7/8/9 skills, `source.entries` preserved.
+- Documented upstream limitation: Deep PTC 3.0.1 rejects 0.4.0-alpha.1 in its own `supportsHost` check (RC-only), so Deep PTC 0.4-alpha testing waits for an upstream release; `dsh-lazy-tools-lite@0.2.1` also needs its own engine update.
+
 ## [0.2.2] - 2026-12-19
 
 - Added on-demand cache hydration directly in `skill_search.execute` using the visible session catalog; pre-step hydration remains as a fast path.

@@ -4,9 +4,20 @@ Standalone DeepSeek Harness companion plugin that replaces the model-visible ski
 
 ## Status
 
-**Version 0.2.2** — compatibility, robustness and search-quality update for DSH 0.3.0-rc.4 and Deep PTC 2.9.9. Published on GitHub (https://github.com/blmugknj/dsh-lazy-skills, release v0.2.2) and npm (`dsh-lazy-skills@0.2.2`).
+**Version 0.3.0** — DSH 0.4.0-alpha.1 compatibility update (standard mode verified) while retaining DSH 0.3.0-rc.4 / Deep PTC 2.9.9 support. Published on GitHub (https://github.com/blmugknj/dsh-lazy-skills, release v0.3.0) and npm (`dsh-lazy-skills@0.3.0`).
 
 On the maintainer machine this package is installed into the real profile through the local `link:` dependency. In that profile `dsh-lazy-tools-lite` already has `skill_search` in its `noDefer` list (see below). Restart DeepSeek Harness after installing or upgrading the plugin.
+
+## Compatibility matrix
+
+| Host / companion | Status |
+|---|---|
+| DSH 0.3.0-rc.4 + Deep PTC 2.9.9 | Verified in standard and Deep PTC modes, including coexistence with `dsh-lazy-tools-lite`; catalog compressed to the short hint with `source.entries` intact. |
+| DSH 0.4.0-alpha.1 (standard mode) | Verified with real model tool calls: `skill_search` → official `skill`, `/phase5-probe-skill` explicit invocation, mid-session catalog update, resumed old-session hydration, and unit tests 28/28. Catalog length was 142 characters for 7/8/9 skills with `source.entries` preserved. |
+| DSH 0.4.0-alpha.1 + Deep PTC 3.0.1 | **Blocked upstream:** Deep PTC 3.0.1's `supportsHost` accepts only `-rc.N` DSH versions and rejects 0.4.0-alpha.1; the `deep-ptc` preset is unavailable there. Retest when Deep PTC publishes 0.4-alpha support. |
+| Deep PTC 3.0.1 on DSH 0.3.0-rc.4 | Deep PTC 3.0.1 is the latest npm release (`engines.dsh >=0.3.0-rc.1`); our pre-step/catalog code is unchanged and expected to work, but the 0.4-alpha test run used standard mode because of the upstream limit above. |
+
+Engine range: `^0.3.0-rc.2 || >=0.4.0-alpha.1 <0.5.0-0`. Note: `dsh-lazy-tools-lite@0.2.1` still declares `^0.3.0-rc.2`, so it must be updated separately before using it on 0.4 alpha; this plugin works without it.
 
 ## Configuration
 
@@ -98,4 +109,4 @@ node test/unit.test.mjs
 - **True catalog size measured on this machine:** the full 78-skill `<available_skills>` catalog is 18,654 characters; the new prompt is 143 characters (the previous short prompt was 190 characters, so this release saves another 47 characters per request). Approximate reduction from the full catalog is 18,511 characters (~5.3k tokens at 3.5 chars/token).
 - **Deep PTC schema typing:** `minimum`/`maximum` JSON-schema keywords degrade the whole tool's argument type to `unknown`; `limit` is clamped inside `execute`. Schema serialization remains about 579 characters.
 - **Credentialed virtual-DSH tests:** standard mode and Deep PTC both passed with real model calls; `/phase0-probe-skill`, old-session hydration and mid-session catalog updates were verified. The 28-test unit suite covers rewriting, metadata preservation, cache isolation/LRU, on-demand hydration, search ranking/tokens/fuzzy fallback, truncation, empty results, output budget, schema size, config validation and fail-open paths.
-- Release history: 0.2.0 was the first npm/GitHub release; 0.2.1 corrected its documentation; 0.2.2 is the current code and documentation update.
+- Release history: 0.2.0 was the first npm/GitHub release; 0.2.1 corrected its documentation; 0.2.2 added code optimizations; 0.3.0 widens `engines.dsh` for DSH 0.4.0-alpha.1 standard mode and records the upstream Deep PTC 3.0.1 limitation.
