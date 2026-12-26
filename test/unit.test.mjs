@@ -7,6 +7,7 @@ const {
   DEFAULT_CONFIG,
   MAX_CACHED_AGENTS,
   MAX_RESULTS_LIMIT,
+  MAX_OFFSET_LIMIT,
   MAX_OUTPUT_CHARS,
   resolveConfig,
   catalogPrompt,
@@ -15,6 +16,12 @@ const {
   createCatalogCache,
   transformDecision,
   normalizeName,
+  toSearchTokens,
+  segmentWords,
+  expandQueryTerms,
+  buildEntryIndex,
+  STOPWORDS,
+  ALIASES,
   clipDescription,
   searchCatalog,
   renderSearchResult,
@@ -549,5 +556,272 @@ test('Config standard schema validates values and fills defaults', () => {
 test('package engines accept DSH 0.3 rc and 0.4 alpha', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.engines.dsh, '^0.3.0-rc.2 || >=0.4.0-alpha.1 <0.5.0-0');
-  assert.equal(pkg.version, '0.3.1');
+  assert.equal(pkg.version, '0.4.0');
+});
+
+test('search quality: NFKC, separators, acronym plurals and plural folding', () => {
+  const config = resolveConfig({});
+  const entries = [
+    { name: 'pdf-tools', description: 'Extract PDFs and text from PDF documents' },
+    { name: 'video-notes', description: 'Summarize videos and record key frames' },
+    { name: 'other', description: 'Unrelated plain text formatter' },
+  ];
+  for (const query of ['ＰＤＦ＿ＴＯＯＬＳ', 'pdf_tools', 'pdf-tools', 'PDFTools']) {
+    const result = searchCatalog(entries, { queries: [query] }, config);
+    assert.equal(result.matches[0] && result.matches[0].name, 'pdf-tools', query);
+  }
+  let result = searchCatalog(entries, { queries: ['videos'] }, config);
+  assert.equal(result.matches[0] && result.matches[0].name, 'video-notes');
+  result = searchCatalog(entries, { queries: ['pdfs'] }, config);
+  assert.equal(result.matches[0] && result.matches[0].name, 'pdf-tools');
+  assert.deepEqual(toSearchTokens('PDFs APIs supercalifragilistic'), ['pdf', 'api', 'supercalifragilistic']);
+  assert.equal(normalizeName('ＰＤＦ＿ＴＯＯＬＳ'), 'pdftools');
+  assert.deepEqual(toSearchTokens('papers skills boxes categories classes status analysis'), ['paper', 'skill', 'box', 'category', 'class', 'status', 'analysis']);
+});
+
+test('search quality: Chinese segmentation, fallback and stopwords', () => {
+  const config = resolveConfig({});
+  const entries = [
+    { name: 'meeting-notes', description: '把会议视频转写成纪要，并总结关键决定与待办事项' },
+    { name: 'office', description: '办公文档处理与表格' },
+    { name: 'plain', description: 'pure text tools for lists and notes' },
+  ];
+  const words = segmentWords('视频总结');
+  assert.ok(Array.isArray(words) && words.length > 0);
+  assert.ok(words.includes('视频'));
+  assert.ok(words.includes('总结'));
+  assert.deepEqual(segmentWords('视频总结', null), ['视频总结']);
+  const throwing = segmentWords('视频总结', class { constructor() { throw new Error('no segmenter'); } });
+  assert.deepEqual(throwing, ['视频总结']);
+  assert.equal(STOPWORDS.has('技能'), true);
+  assert.equal(ALIASES['视频总结'].includes('video'), true);
+  let result = searchCatalog(entries, { queries: ['视频总结'] }, config);
+  assert.equal(result.matches[0] && result.matches[0].name, 'meeting-notes');
+  result = searchCatalog(entries, { queries: ['帮我找技能'] }, config);
+  assert.equal(result.matched, 0);
+  result = searchCatalog(entries, { queries: ['please help me use this skill'] }, config);
+  assert.equal(result.matched, 0);
+  result = searchCatalog(entries, { queries: ['帮我找表格'] }, config);
+  assert.ok(result.matches.some(match => match.name === 'office'));
+});
+
+test('search quality: skill-domain aliases hit real name/description tokens', () => {
+  const config = resolveConfig({});
+  const catalog = [
+    { name: 'bilibili-video-summary', description: '总结 B 站/视频链接的内容：先用 video_material 取出转写与关键帧，再产出结论先行的中文总结，含时间轴与画面对照校正。' },
+    { name: 'academic-polishing', description: 'Polish, translate, or tighten existing academic prose while preserving facts, terminology, and evidence boundaries. Use for 论文润色、学术翻译、正文精简, or manuscript LaTeX layout fixes.' },
+    { name: 'academic-literature-review', description: 'Survey the academic literature on a topic and write a sourced review: plan the search, query scholarly indexes and synthesize verified citations.' },
+    { name: 'office-xlsx', description: 'Read, create, edit, and validate Excel workbooks with the native xlsx_* tools.' },
+    { name: 'ppt-design-skill', description: 'Design, generate, review, and revise editable PowerPoint presentations through a rigorous brief-to-PNG workflow using the public pptx-designer Python library.' },
+    { name: 'drawai-canvas', description: '读写 DrawAI 画布（.drawio）：diagram_read 看现状、diagram_apply 结构化改图；支持图像复刻、视频分段复刻及 SVG 帧序列导出。' },
+    { name: 'office', description: 'Create, read, edit, and validate Word, PowerPoint, and Excel files; render Office files and PDFs; convert or recalculate.' },
+    { name: 'deep-ptc-local-web-testing', description: 'Verify a local web interaction in a real browser: check real clicks, duplicate submissions, SSE updates and visible outcomes with Playwright.' },
+    { name: 'text-helper', description: 'Plain text formatting utilities for reports' },
+    { name: 'study-helper', description: 'Course review notes and exam preparation homework help' },
+    { name: 'memory-notes', description: 'Search long-term memory and recall earlier decisions' },
+  ];
+  const find = query => searchCatalog(catalog, { queries: [query] }, config);
+  let result = find('视频总结');
+  assert.equal(result.matches[0].name, 'bilibili-video-summary');
+  assert.equal(find('B站视频').matches[0].name, 'bilibili-video-summary');
+  assert.equal(find('论文润色').matches[0].name, 'academic-polishing');
+  assert.ok(find('文献').matches.some(match => match.name === 'academic-literature-review'));
+  assert.equal(find('表格').matches[0].name, 'office-xlsx');
+  assert.ok(find('Excel').matches.some(match => match.name === 'office-xlsx'));
+  assert.equal(find('幻灯片').matches[0].name, 'ppt-design-skill');
+  assert.equal(find('PPT').matches[0].name, 'ppt-design-skill');
+  assert.ok(find('文档').matches.some(match => match.name === 'office'));
+  assert.ok(find('PDF').matches.some(match => match.name === 'office'));
+  assert.equal(find('Word').matches[0].name, 'office');
+  assert.equal(find('网页').matches[0].name, 'deep-ptc-local-web-testing');
+  assert.equal(find('浏览器').matches[0].name, 'deep-ptc-local-web-testing');
+  assert.equal(find('翻译').matches[0].name, 'academic-polishing');
+  assert.equal(find('绘图').matches[0].name, 'drawai-canvas');
+  assert.equal(find('图表').matches[0].name, 'drawai-canvas');
+  assert.deepEqual(find('课程').matches.map(match => match.name), ['study-helper']);
+  assert.deepEqual(find('复习').matches.map(match => match.name), ['study-helper']);
+  assert.deepEqual(find('考试').matches.map(match => match.name), ['study-helper']);
+  assert.equal(find('回忆').matches[0].name, 'memory-notes');
+  result = find('视频总结');
+  assert.ok(!result.matches.some(match => ['text-helper', 'office-xlsx', 'ppt-design-skill', 'academic-polishing', 'study-helper', 'memory-notes'].includes(match.name)));
+  assert.ok(!find('论文润色').matches.some(match => ['text-helper', 'office-xlsx', 'ppt-design-skill', 'study-helper'].includes(match.name)));
+  assert.ok(!find('幻灯片').matches.some(match => ['text-helper', 'office-xlsx', 'study-helper', 'memory-notes'].includes(match.name)));
+  const aliasTerms = expandQueryTerms('视频总结').aliasTerms;
+  assert.ok(aliasTerms.includes('video') && aliasTerms.includes('bilibili') && aliasTerms.includes('summary'));
+  const unrelated = searchCatalog([{ name: 'unrelated-skill', description: 'Nothing related to moving pictures here' }], { queries: ['视频总结'] }, config);
+  assert.equal(unrelated.matched, 0);
+});
+
+test('clipDescription: English word boundaries, Chinese word boundaries and fallbacks', () => {
+  const english = 'Create, read, edit, and validate Word, PowerPoint, and Excel files; render Office files and PDFs; convert or recalculate.';
+  const clipped = clipDescription(english, 40);
+  assert.ok(clipped.length <= 40);
+  assert.ok(clipped.endsWith('...'));
+  assert.equal(clipped, 'Create, read, edit, and validate Word...');
+  const code = clipDescription('Use document_render to convert office files and document_recalculate to refresh results.', 30);
+  assert.ok(code.length <= 30 && code.endsWith('...'));
+  assert.ok(code.startsWith('Use document_render'));
+  assert.ok(!code.includes('documen...'));
+  const multi = clipDescription('第一句触发词。第二句也很重要且必须保留的触发短语。第三句内容。', 500);
+  assert.ok(multi.includes('第二句也很重要'));
+  const zh = '这是一个用于处理中文字符的较长技能描述文本用于测试截断行为';
+  const outZh = clipDescription(zh, 20);
+  assert.ok(outZh.length <= 20 && outZh.endsWith('...'));
+  const prefix = outZh.slice(0, -3);
+  const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
+  let lastEnd = 0;
+  let boundaryHit = false;
+  for (const part of segmenter.segment(zh)) {
+    const end = part.index + part.segment.length;
+    if (end <= prefix.length) lastEnd = end;
+    if (end === prefix.length) boundaryHit = true;
+  }
+  assert.equal(prefix.length, lastEnd);
+  assert.ok(boundaryHit);
+  for (const maxLength of [20, 140, 500]) {
+    const fallback = clipDescription(zh, maxLength, null);
+    if (zh.length <= maxLength) assert.equal(fallback, zh);
+    else assert.ok(fallback.length <= maxLength && fallback.endsWith('...'));
+  }
+  assert.equal(clipDescription('  a   b  ', 20), 'a b');
+  assert.equal(clipDescription('short', 20), 'short');
+  for (const maxLength of [20, 140, 500]) {
+    const long = 'x'.repeat(maxLength + 50);
+    const out = clipDescription(long, maxLength);
+    assert.ok(out.length <= maxLength && out.endsWith('...'));
+  }
+  assert.equal(clipDescription(english, 40), clipDescription(english, 40));
+  const giant = clipDescription('abcdefghijklmnopqrstuvwxyz' + 'x'.repeat(100), 20);
+  assert.ok(giant.length <= 20 && giant.endsWith('...'));
+});
+
+test('pagination: offset, next_offset, clamping, namePrefix and empty pages', () => {
+  const config = resolveConfig({});
+  const entries = Array.from({ length: 5 }, (_, index) => ({ name: 'skill-' + String(index + 1).padStart(2, '0'), description: 'Description ' + (index + 1) }));
+  let result = searchCatalog(entries, { limit: 2 }, config);
+  assert.equal(result.matched, 5);
+  assert.equal(result.offset, 0);
+  assert.equal(result.next_offset, 2);
+  assert.deepEqual(result.matches.map(match => match.name), ['skill-01', 'skill-02']);
+  assert.ok(renderSearchResult(result).includes('More matches: call skill_search with the same queries and offset: 2'));
+  result = searchCatalog(entries, { limit: 2, offset: 2 }, config);
+  assert.deepEqual(result.matches.map(match => match.name), ['skill-03', 'skill-04']);
+  assert.equal(result.offset, 2);
+  assert.equal(result.next_offset, 4);
+  result = searchCatalog(entries, { limit: 2, offset: 4 }, config);
+  assert.deepEqual(result.matches.map(match => match.name), ['skill-05']);
+  assert.equal(result.next_offset, null);
+  assert.ok(!renderSearchResult(result).includes('More matches:'));
+  result = searchCatalog(entries, { limit: 2, offset: 99 }, config);
+  assert.equal(result.matched, 5);
+  assert.deepEqual(result.matches, []);
+  assert.equal(result.next_offset, null);
+  assert.ok(renderSearchResult(result).includes('No more matches at offset 99 (5 matched).'));
+  for (const [input, expectedOffset, expectedFirst] of [[-3, 0, 'skill-01'], [1.5, 0, 'skill-01'], [10001, 10000, undefined]]) {
+    const clamped = searchCatalog(entries, { limit: 1, offset: input }, config);
+    assert.equal(clamped.offset, expectedOffset);
+    if (expectedFirst) assert.equal(clamped.matches[0] && clamped.matches[0].name, expectedFirst);
+    else assert.equal(clamped.matches.length, 0);
+  }
+  const prefixed = searchCatalog(
+    [...entries, { name: 'office-a', description: 'x' }, { name: 'office-b', description: 'x' }, { name: 'office-c', description: 'x' }],
+    { namePrefix: 'office', limit: 2, offset: 1 },
+    config,
+  );
+  assert.deepEqual(prefixed.matches.map(match => match.name), ['office-b', 'office-c']);
+  assert.equal(prefixed.matched, 3);
+  assert.equal(prefixed.offset, 1);
+  assert.equal(prefixed.next_offset, null);
+  result = searchCatalog(entries, {}, config);
+  assert.ok('total' in result && 'matched' in result && 'matches' in result);
+  assert.equal(result.offset, 0);
+  assert.equal(result.next_offset, null);
+});
+
+test('output budget trimming keeps next_offset contiguous and avoids loops', () => {
+  const config = resolveConfig({ maxResults: 20, descriptionMaxLength: 140 });
+  const entries = Array.from({ length: 30 }, (_, index) => ({ name: 'skill-' + String(index + 1).padStart(2, '0') + '-' + 'n'.repeat(30), description: 'd'.repeat(300) }));
+  const seen = [];
+  let offset = 0;
+  let guard = 0;
+  let firstNext = null;
+  while (guard < 10) {
+    const result = searchCatalog(entries, { limit: 20, offset }, config);
+    const text = renderSearchResult(result);
+    assert.ok(text.length <= MAX_OUTPUT_CHARS);
+    if (result.matches.length === 0) break;
+    for (const match of result.matches) seen.push(match.name);
+    if (firstNext === null) {
+      firstNext = result.next_offset;
+      assert.equal(result.next_offset, result.matches.length);
+      assert.ok(result.matches.length < 20);
+    }
+    if (result.next_offset === null) break;
+    assert.equal(result.next_offset, offset + result.matches.length);
+    offset = result.next_offset;
+    guard += 1;
+  }
+  assert.equal(seen.length, 30);
+  assert.equal(new Set(seen).size, 30);
+  const huge = searchCatalog([{ name: 'z'.repeat(3000), description: 'desc' }], { limit: 1 }, config);
+  assert.equal(huge.matches.length, 0);
+  assert.equal(huge.next_offset, null);
+  assert.ok(renderSearchResult(huge).includes('output budget'));
+});
+
+test('skill_search schema exposes offset without unsupported keywords', () => {
+  const tool = createSearchTool({ config: resolveConfig({}) });
+  const offsetSchema = tool.parameters.properties.offset;
+  assert.ok(offsetSchema && offsetSchema.type === 'integer');
+  assert.ok(offsetSchema.description.includes('max 10000'));
+  assert.ok(!('minimum' in offsetSchema) && !('maximum' in offsetSchema));
+  assert.equal(tool.parameters.additionalProperties, false);
+  const serialized = JSON.stringify({ name: tool.name, description: tool.description, parameters: tool.parameters, output: { schema: tool.output.schema } });
+  assert.ok(serialized.length < 1024);
+  assert.equal(MAX_OFFSET_LIMIT, 10000);
+});
+
+test('entry index cache: reuses unchanged entries, invalidates on description/name change and catalog refresh', async () => {
+  const entry = { name: 'pdf-tools', description: 'Extract PDFs and tables from documents' };
+  const first = buildEntryIndex(entry);
+  const second = buildEntryIndex(entry);
+  assert.equal(second, first);
+  assert.ok(first.tokenSet.has('pdf') && first.tokenSet.has('table'));
+
+  entry.description = 'Build Excel spreadsheets';
+  const third = buildEntryIndex(entry);
+  assert.notEqual(third, first);
+  assert.ok(third.tokenSet.has('excel'));
+  assert.ok(third.searchText.includes('build excel spreadsheets') && !third.searchText.includes('extract pdfs'));
+
+  entry.name = 'sheet-helper';
+  const fourth = buildEntryIndex(entry);
+  assert.notEqual(fourth, third);
+  assert.equal(fourth.normalizedName, 'sheethelper');
+  assert.ok(!fourth.tokenSet.has('pdf') && fourth.tokenSet.has('sheet'));
+
+  const copy = { name: 'pdf-tools', description: 'Extract PDFs and tables from documents' };
+  const copyIndex = buildEntryIndex(copy);
+  assert.notEqual(copyIndex, first);
+  assert.deepEqual([...copyIndex.tokenSet].sort(), [...first.tokenSet].sort());
+
+  const config = resolveConfig({});
+  const catalog = [{ name: 'office-xlsx', description: 'Excel workbooks' }, { name: 'pdf-tools', description: 'Extract PDFs' }];
+  const r1 = searchCatalog(catalog, { queries: ['excel'] }, config);
+  assert.equal(r1.matches[0] && r1.matches[0].name, 'office-xlsx');
+  const cachedIndex = buildEntryIndex(catalog[0]);
+  const r2 = searchCatalog(catalog, { queries: ['excel'] }, config);
+  assert.equal(buildEntryIndex(catalog[0]), cachedIndex);
+  assert.deepEqual(r2.matches.map(match => match.name), r1.matches.map(match => match.name));
+
+  const harness = makeHarness();
+  const agent = { id: 'agent-index-cache' };
+  await harness.run({ agent }, decisionOf(catalogMessage([{ name: 'office-xlsx', description: 'Excel workbooks' }])));
+  const before = await harness.tool.execute({ queries: ['excel'] }, { agent });
+  assert.equal(before.matches[0] && before.matches[0].name, 'office-xlsx');
+  await harness.run({ agent }, decisionOf(catalogMessage([{ name: 'office-xlsx', description: 'Word documents only' }])));
+  const word = await harness.tool.execute({ queries: ['word'] }, { agent });
+  assert.equal(word.matches[0] && word.matches[0].name, 'office-xlsx');
+  const excel = await harness.tool.execute({ queries: ['excel'] }, { agent });
+  assert.equal(excel.matched, 0);
 });

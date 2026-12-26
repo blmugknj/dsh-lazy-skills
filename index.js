@@ -15,6 +15,7 @@ const DEFAULT_CONFIG = Object.freeze({
 
 const MAX_CACHED_AGENTS = 128;
 const MAX_RESULTS_LIMIT = 20;
+const MAX_OFFSET_LIMIT = 10000;
 const MAX_QUERY_COUNT = 5;
 const MAX_OUTPUT_CHARS = 2000;
 const MIN_DESCRIPTION_MAX_LENGTH = 20;
@@ -146,15 +147,138 @@ export function transformDecision(decision, { agentKey, cache, config = DEFAULT_
 }
 
 export function normalizeName(value) {
-  return String(value).toLowerCase().replace(/[-_\s]+/g, '');
+  return String(value).normalize('NFKC').toLowerCase().replace(/[-_\s]+/g, '');
 }
 
 function splitCamel(value) {
   return String(value).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
 }
 
+function splitIdentifier(value) {
+  const prepared = String(value).normalize('NFKC').replace(/([A-Z]{2,})s\b/g, '$1');
+  return splitCamel(prepared).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+function singularizeToken(token) {
+  if (!/^[a-z0-9]+$/.test(token) || token.length <= 3) return token;
+  if (token.endsWith('ies') && token.length > 4) return `${token.slice(0, -3)}y`;
+  if (/(?:s|x|z|ch|sh)es$/.test(token) && token.length > 4) return token.slice(0, -2);
+  if (token.endsWith('s') && !/(?:ss|us|is)$/.test(token)) return token.slice(0, -1);
+  return token;
+}
+
+export function toSearchTokens(value) {
+  const seen = new Set();
+  const result = [];
+  for (const part of splitIdentifier(value)) {
+    if (part === '') continue;
+    const token = singularizeToken(part);
+    if (token !== '' && !seen.has(token)) { seen.add(token); result.push(token); }
+  }
+  return result;
+}
+
 function tokens(value) {
-  return splitCamel(value).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return toSearchTokens(value);
+}
+
+const STOPWORDS = new Set([
+  '请问', '帮我', '请帮', '能否', '可以', '能不能', '我要', '想要', '我想', '需要', '怎么', '怎样', '如何', '有没有', '有什么', '哪些',
+  '一个', '一下', '一些', '这个', '那个', '技能', '工具', '插件', '功能', '支持', '使用', '用于',
+  '请', '帮', '我', '你', '找', '的', '了', '吗', '吧',
+  'please', 'help', 'me', 'i', 'want', 'need', 'use', 'using', 'skill', 'skills', 'tool', 'tools', 'which', 'what', 'how',
+  'find', 'this', 'that', 'a', 'an', 'the', 'for', 'to', 'of', 'is', 'are', 'can', 'could', 'would', 'you', 'my', 'with', 'and', 'or', 'in', 'on', 'it',
+]);
+
+const ALIASES = Object.freeze({
+  '视频': ['video', 'bilibili', 'transcript', 'summary', 'caption'],
+  '视频总结': ['video', 'bilibili', 'transcript', 'summary', 'caption'],
+  'b站': ['bilibili', 'video'],
+  'b站视频': ['video', 'bilibili', 'transcript', 'summary', 'caption'],
+  '论文': ['paper', 'academic', 'literature', 'manuscript'],
+  '论文润色': ['paper', 'academic', 'literature', 'polish', 'manuscript'],
+  '学术': ['academic', 'paper', 'literature', 'manuscript'],
+  '文献': ['paper', 'academic', 'literature', 'manuscript'],
+  '润色': ['polish', 'paper', 'academic', 'manuscript'],
+  '表格': ['spreadsheet', 'excel', 'xlsx', 'sheet', 'workbook'],
+  '电子表格': ['spreadsheet', 'excel', 'xlsx', 'sheet', 'workbook'],
+  '幻灯片': ['presentation', 'slide', 'ppt', 'powerpoint'],
+  '演示文稿': ['presentation', 'slide', 'ppt', 'powerpoint'],
+  '图片': ['image', 'diagram', 'chart', 'drawing', 'canvas'],
+  '图表': ['image', 'diagram', 'chart', 'drawing', 'canvas'],
+  '绘图': ['image', 'diagram', 'chart', 'drawing', 'canvas'],
+  '画图': ['image', 'diagram', 'chart', 'drawing', 'canvas'],
+  '文档': ['document', 'pdf', 'docx', 'word', 'office'],
+  '网页': ['web', 'browser', 'page', 'url'],
+  '浏览器': ['web', 'browser', 'page', 'url'],
+  '翻译': ['translation', 'translate'],
+  '课程': ['study', 'course', 'exam', 'homework', 'quiz'],
+  '复习': ['study', 'course', 'exam', 'homework', 'quiz'],
+  '考试': ['study', 'course', 'exam', 'homework', 'quiz'],
+  '记忆': ['memory', 'recall', 'remember'],
+  '回忆': ['memory', 'recall', 'remember'],
+});
+
+const CJK_RE = /[\p{Script=Han}]/u;
+const ASCII_WORD_RE = /^[a-z0-9]+$/;
+
+export function segmentWords(text, SegmenterImpl = globalThis.Intl?.Segmenter) {
+  const normalized = String(text).normalize('NFKC').toLowerCase();
+  if (typeof SegmenterImpl !== 'function') return toSearchTokens(normalized);
+  try {
+    const segmenter = new SegmenterImpl('zh', { granularity: 'word' });
+    const words = [];
+    for (const part of segmenter.segment(normalized)) {
+      if (part.isWordLike === false || part.segment.trim() === '') continue;
+      const token = singularizeToken(part.segment.toLowerCase());
+      if (token !== '') words.push(token);
+    }
+    return words;
+  } catch {
+    return toSearchTokens(normalized);
+  }
+}
+
+export function expandQueryTerms(query) {
+  const normalizedQuery = normalizeName(query);
+  const rawTerms = [];
+  const aliasTerms = [];
+  const rawSeen = new Set();
+  const aliasSeen = new Set();
+  const addRaw = (term) => {
+    if (term === '' || STOPWORDS.has(term) || rawSeen.has(term)) return;
+    rawSeen.add(term);
+    rawTerms.push(term);
+  };
+  const addAliases = (key) => {
+    const mapped = ALIASES[key];
+    if (mapped === undefined) return;
+    for (const value of mapped) {
+      const term = singularizeToken(value);
+      if (term === '' || rawSeen.has(term) || aliasSeen.has(term)) continue;
+      aliasSeen.add(term);
+      aliasTerms.push(term);
+    }
+  };
+  const chunks = splitIdentifier(query);
+  for (const chunk of chunks) {
+    if (!CJK_RE.test(chunk)) {
+      const term = singularizeToken(chunk);
+      if (!STOPWORDS.has(chunk) && !STOPWORDS.has(term)) addRaw(term);
+      addAliases(chunk);
+      addAliases(term);
+      continue;
+    }
+    addAliases(chunk);
+    for (const word of segmentWords(chunk)) {
+      const term = singularizeToken(word);
+      if (STOPWORDS.has(word) || STOPWORDS.has(term)) continue;
+      addRaw(term);
+      addAliases(word);
+      addAliases(term);
+    }
+  }
+  return { normalizedQuery, rawTerms, aliasTerms };
 }
 
 function editDistanceAtMostOne(left, right) {
@@ -180,36 +304,102 @@ function editDistanceAtMostOne(left, right) {
   return true;
 }
 
-export function clipDescription(value, maxLength) {
-  const normalized = String(value).replace(/\s+/g, ' ').trim();
-  if (normalized.length <= maxLength) return normalized;
-  return `${normalized.slice(0, maxLength - 3)}...`;
+const DESCRIPTION_WORD_RE = /[A-Za-z0-9_-]/;
+const DESCRIPTION_BOUNDARY = /[\s,.;:!?，。；：！？、\/()（）[\]【】]/;
+
+function lastBoundary(text, budget) {
+  for (let index = budget; index > 0; index -= 1) {
+    if (DESCRIPTION_BOUNDARY.test(text[index - 1])) return index;
+  }
+  return -1;
 }
 
-function scoreEntry(entry, queries) {
-  const name = entry.name.toLowerCase();
-  const normalized = normalizeName(entry.name);
-  const description = entry.description.toLowerCase();
-  const words = tokens(`${entry.name} ${entry.description}`);
+function lastSegmentBoundary(text, budget, SegmenterImpl) {
+  if (typeof SegmenterImpl !== 'function') return -1;
+  try {
+    const segmenter = new SegmenterImpl('zh', { granularity: 'word' });
+    let boundary = -1;
+    for (const part of segmenter.segment(text)) {
+      const end = part.index + part.segment.length;
+      if (end > budget) break;
+      boundary = end;
+    }
+    return boundary;
+  } catch {
+    return -1;
+  }
+}
+
+export function clipDescription(value, maxLength, SegmenterImpl = globalThis.Intl?.Segmenter) {
+  const normalized = String(value).replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLength) return normalized;
+  if (maxLength <= 3) return normalized.slice(0, Math.max(0, maxLength));
+  const budget = maxLength - 3;
+  const prev = normalized[budget - 1];
+  const next = normalized[budget];
+  let cut = budget;
+  if (!DESCRIPTION_BOUNDARY.test(prev ?? '') && !DESCRIPTION_BOUNDARY.test(next ?? '')) {
+    if (DESCRIPTION_WORD_RE.test(prev ?? '') && DESCRIPTION_WORD_RE.test(next ?? '')) {
+      const boundary = lastBoundary(normalized, budget);
+      if (boundary > 0) cut = boundary;
+    } else if (CJK_RE.test(prev ?? '') || CJK_RE.test(next ?? '')) {
+      let boundary = lastSegmentBoundary(normalized, budget, SegmenterImpl);
+      if (boundary <= 0) boundary = lastBoundary(normalized, budget);
+      if (boundary > 0) cut = boundary;
+    }
+  }
+  return `${normalized.slice(0, cut).trimEnd()}...`;
+}
+
+const ENTRY_INDEX_CACHE = new WeakMap();
+
+function createEntryIndex(entry) {
+  const nameLower = String(entry.name).normalize('NFKC').toLowerCase();
+  const descriptionLower = String(entry.description).normalize('NFKC').toLowerCase();
+  return {
+    searchText: `${nameLower} ${descriptionLower}`,
+    normalizedName: normalizeName(entry.name),
+    tokenSet: new Set(tokens(`${entry.name} ${entry.description}`)),
+  };
+}
+
+export function buildEntryIndex(entry) {
+  if (entry === null || typeof entry !== 'object') return createEntryIndex(entry);
+  const cached = ENTRY_INDEX_CACHE.get(entry);
+  if (cached !== undefined && cached.name === entry.name && cached.description === entry.description) return cached.index;
+  const index = createEntryIndex(entry);
+  ENTRY_INDEX_CACHE.set(entry, { name: entry.name, description: entry.description, index });
+  return index;
+}
+
+function scoreEntry(index, expandedQueries) {
   let best = { tier: Number.POSITIVE_INFINITY, hits: 0 };
-  for (const query of queries) {
-    const normalizedQuery = normalizeName(query);
+  for (const query of expandedQueries) {
+    const normalizedQuery = query.normalizedQuery;
     if (normalizedQuery === '') continue;
     let tier = Number.POSITIVE_INFINITY;
     let hits = 0;
-    if (normalized === normalizedQuery) { tier = 0; hits = 1; }
-    else if (normalized.startsWith(normalizedQuery)) { tier = 1; hits = 1; }
-    else if (normalized.includes(normalizedQuery)) { tier = 2; hits = 1; }
+    if (index.normalizedName === normalizedQuery) { tier = 0; hits = 1; }
+    else if (index.normalizedName.startsWith(normalizedQuery)) { tier = 1; hits = 1; }
+    else if (index.normalizedName.includes(normalizedQuery)) { tier = 2; hits = 1; }
     else {
-      const terms = tokens(query);
-      hits = terms.reduce((count, term) => count + (description.includes(term) || name.includes(term) ? 1 : 0), 0);
-      if (hits > 0) {
+      const terms = [...new Set([...query.rawTerms, ...query.aliasTerms])];
+      let termHits = 0;
+      for (const term of terms) {
+        const hit = CJK_RE.test(term) ? index.searchText.includes(term) : index.tokenSet.has(term);
+        if (hit) termHits += 1;
+      }
+      if (termHits > 0) {
         tier = 3;
+        hits = termHits;
       } else {
-        const fuzzyHits = terms.reduce((count, term) => {
-          if (!/^[a-z0-9]+$/i.test(term) || term.length < 4) return count;
-          return count + (words.some(word => word.length >= 4 && editDistanceAtMostOne(term, word)) ? 1 : 0);
-        }, 0);
+        let fuzzyHits = 0;
+        for (const term of new Set(query.rawTerms)) {
+          if (!ASCII_WORD_RE.test(term) || term.length < 4) continue;
+          for (const word of index.tokenSet) {
+            if (word.length >= 4 && ASCII_WORD_RE.test(word) && editDistanceAtMostOne(term, word)) { fuzzyHits += 1; break; }
+          }
+        }
         if (fuzzyHits > 0) { tier = 4; hits = fuzzyHits; }
       }
     }
@@ -220,16 +410,18 @@ function scoreEntry(entry, queries) {
 
 export function searchCatalog(sourceEntries, rawArgs, rawConfig) {
   const config = rawConfig && typeof rawConfig === 'object' ? rawConfig : resolveConfig();
-  if (!Array.isArray(sourceEntries)) return { total: 0, matched: 0, matches: [], cache: 'missing' };
+  if (!Array.isArray(sourceEntries)) return { total: 0, matched: 0, offset: 0, matches: [], next_offset: null, cache: 'missing' };
   const entries = sourceEntries.filter(entry => entry !== null && typeof entry === 'object' && typeof entry.name === 'string' && entry.name !== '' && typeof entry.description === 'string');
   const args = rawArgs !== null && typeof rawArgs === 'object' ? rawArgs : {};
   const queries = Array.isArray(args.queries) ? args.queries.filter(query => typeof query === 'string' && query.trim() !== '').map(query => query.trim()).slice(0, MAX_QUERY_COUNT) : [];
   const prefix = typeof args.namePrefix === 'string' && args.namePrefix.trim() !== '' ? normalizeName(args.namePrefix.trim()) : '';
   const limit = Number.isInteger(args.limit) ? Math.min(Math.max(args.limit, 1), MAX_RESULTS_LIMIT) : config.maxResults;
+  const offset = Number.isInteger(args.offset) ? Math.min(Math.max(args.offset, 0), MAX_OFFSET_LIMIT) : 0;
   const base = prefix ? entries.filter(entry => normalizeName(entry.name).startsWith(prefix)) : entries;
+  const expandedQueries = queries.map(expandQueryTerms);
   const ranked = [];
   for (const entry of base) {
-    const score = queries.length === 0 ? { tier: 4, hits: 0 } : scoreEntry(entry, queries);
+    const score = queries.length === 0 ? { tier: 4, hits: 0 } : scoreEntry(buildEntryIndex(entry), expandedQueries);
     if (queries.length > 0 && score.tier === Number.POSITIVE_INFINITY) continue;
     ranked.push({ entry, tier: score.tier, hits: score.hits });
   }
@@ -238,9 +430,16 @@ export function searchCatalog(sourceEntries, rawArgs, rawConfig) {
   const result = {
     total: entries.length,
     matched,
-    matches: ranked.slice(0, limit).map(({ entry }) => ({ name: entry.name, description: clipDescription(entry.description, config.descriptionMaxLength) })),
+    offset,
+    matches: ranked.slice(offset, offset + limit).map(({ entry }) => ({ name: entry.name, description: clipDescription(entry.description, config.descriptionMaxLength) })),
+    next_offset: null,
   };
-  while (result.matches.length > 0 && renderSearchResult(result).length > MAX_OUTPUT_CHARS) result.matches.pop();
+  while (result.matches.length > 0) {
+    result.next_offset = offset + result.matches.length < matched ? offset + result.matches.length : null;
+    if (renderSearchResult(result).length <= MAX_OUTPUT_CHARS) break;
+    result.matches.pop();
+  }
+  if (result.matches.length === 0) result.next_offset = null;
   return result;
 }
 
@@ -248,10 +447,17 @@ export function renderSearchResult(value) {
   if (value === null || typeof value !== 'object' || !Array.isArray(value.matches)) return 'No skill search result.';
   if (value.cache === 'missing') return 'No cached skill catalog for this session yet. Wait for the next catalog refresh, then call skill_search again.';
   if (value.total === 0) return 'The cached skill catalog is empty.';
-  if (value.matches.length === 0) return `No matching skills in ${value.total} cached skills. Try broader keywords.`;
+  const offset = Number.isInteger(value.offset) && value.offset > 0 ? value.offset : 0;
+  const matched = Number.isInteger(value.matched) ? value.matched : value.matches.length;
+  if (value.matches.length === 0) {
+    if (matched > offset) return `No matches fit in the ${MAX_OUTPUT_CHARS}-character output budget at offset ${offset}. Try a smaller limit or a longer namePrefix.`;
+    if (offset > 0 && offset >= matched) return `No more matches at offset ${offset} (${matched} matched).`;
+    return `No matching skills in ${value.total} cached skills. Try broader keywords.`;
+  }
   const matchedNote = Number.isInteger(value.matched) && value.matched > value.matches.length ? ` (${value.matched} matched)` : '';
   const lines = [`matches: ${value.matches.length} of ${value.total}${matchedNote} (catalog hidden; call skill({ name }) to load full instructions)`];
   value.matches.forEach((match, index) => lines.push(`${index + 1}. ${match.name} — ${match.description}`));
+  if (Number.isInteger(value.next_offset) && value.next_offset >= 0) lines.push(`More matches: call skill_search with the same queries and offset: ${value.next_offset}`);
   return lines.join('\n');
 }
 
@@ -292,6 +498,7 @@ export function createSearchTool({ cache, config } = {}) {
         queries: { type: 'array', items: { type: 'string' }, description: '1-5 keywords; omit for name order.' },
         limit: { type: 'integer', description: `Max matches (default ${settings.maxResults}, max ${MAX_RESULTS_LIMIT}).` },
         namePrefix: { type: 'string', description: 'Only names starting with this prefix.' },
+        offset: { type: 'integer', description: 'Start offset (default 0, max 10000).' },
       },
       additionalProperties: false,
     },
@@ -370,6 +577,7 @@ export const __testing = {
   DEFAULT_CONFIG,
   MAX_CACHED_AGENTS,
   MAX_RESULTS_LIMIT,
+  MAX_OFFSET_LIMIT,
   MAX_QUERY_COUNT,
   MAX_OUTPUT_CHARS,
   MIN_DESCRIPTION_MAX_LENGTH,
@@ -381,6 +589,12 @@ export const __testing = {
   createCatalogCache,
   transformDecision,
   normalizeName,
+  toSearchTokens,
+  segmentWords,
+  expandQueryTerms,
+  buildEntryIndex,
+  STOPWORDS,
+  ALIASES,
   clipDescription,
   searchCatalog,
   renderSearchResult,

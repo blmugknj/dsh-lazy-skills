@@ -9,7 +9,7 @@ Standalone DeepSeek Harness companion plugin that replaces the model-visible ski
 
 ## Status
 
-**Version 0.3.1** — installation/feedback documentation and discovery update; runtime code is unchanged from 0.3.0. Supports DSH 0.4.0-alpha.1 standard mode and retains DSH 0.3.0-rc.4 / Deep PTC 2.9.9 support. Published on GitHub (https://github.com/blmugknj/dsh-lazy-skills, release v0.3.1) and npm (`dsh-lazy-skills@0.3.1`).
+**Version 0.4.0** — search and discovery upgrade: NFKC/identifier/plural normalization, Chinese `Intl.Segmenter` tokenization and skill-domain aliases, stopword filtering, word-boundary descriptions, `offset`/`next_offset` pagination with budget-aware hints, and a per-entry normalized index cache. Supports DSH 0.4.0-alpha.1 standard mode and retains DSH 0.3.0-rc.4 / Deep PTC 2.9.9 support. Published on GitHub (https://github.com/blmugknj/dsh-lazy-skills, release v0.4.0) and npm (`dsh-lazy-skills@0.4.0`).
 
 On the maintainer machine this package is installed into the real profile through the local `link:` dependency. In that profile `dsh-lazy-tools-lite` already has `skill_search` in its `noDefer` list (see below). Restart DeepSeek Harness after installing or upgrading the plugin.
 
@@ -27,7 +27,7 @@ Engine range: `^0.3.0-rc.2 || >=0.4.0-alpha.1 <0.5.0-0`. `dsh-lazy-tools-lite@0.
 ## Install
 
 - **Desktop app:** open **Settings → Plugins → Add plugin**, choose the npm package or a local checkout/tarball, then restart DSH.
-- **CLI (verified on an isolated profile):** `dsh plugin --profile <profile> add dsh-lazy-skills` (for example `--profile desktop`). Add a version such as `dsh-lazy-skills@0.3.1` to pin one. The bundle patch inserts the `lazy-skills` row and adds the bundle to the profile.
+- **CLI (verified on an isolated profile):** `dsh plugin --profile <profile> add dsh-lazy-skills` (for example `--profile desktop`). Add a version such as `dsh-lazy-skills@0.4.0` to pin one. The bundle patch inserts the `lazy-skills` row and adds the bundle to the profile.
 - **Upgrade:** run the same add command with `dsh-lazy-skills@latest`, or update through Settings → Plugins, then restart. Back up `~/.dsh/profiles/<profile>/package.json` before any manual profile edit.
 - **Uninstall:** disable/remove it in Settings → Plugins, or remove `dsh-lazy-skills` from the profile's `dependencies` and `dsh.profile.bundles`, then restart. No other files need cleanup.
 - **If using `dsh-lazy-tools-lite`:** put `skill_search` in its `noDefer` list before restarting (see the full config below). Restart is required after install or upgrade.
@@ -54,8 +54,8 @@ The plugin exports a dependency-free standard `Config` schema (`~standard.valida
 - Only messages with `source.kind === 'skill-catalog'` are rewritten. `content` becomes one short hint (**143 characters** for 78 skills; no `<available_skills>` block); message role/id/source/metadata stay unchanged.
 - `source.entries` is copied into a bounded per-agent LRU cache (128 agents). `skill_search` reads that cache only; it never returns skill bodies.
 - If the cache is missing, both `agent/pre-step` and `skill_search.execute` can hydrate from the newest visible `skill-catalog` session event (`exec.agent.session`); a new catalog injection still overrides the hydrated snapshot, and malformed sessions fail open.
-- `skill_search` accepts `queries` (up to 5 keywords), `limit` (integer, default `maxResults`, max 20), and `namePrefix`. Ranking is deterministic: exact normalized name, name prefix, name substring, description/keyword hit count, then one-edit fuzzy fallback for Latin tokens, then name order. Names normalize case, hyphens, underscores, and spaces; queries split camelCase and support Chinese/multi-word tokens.
-- Results omit the skill body and truncate descriptions; total rendered text is budgeted to at most 2000 characters. Empty cache, empty catalog, and no-match cases return explicit messages instead of inventing names.
+- `skill_search` accepts `queries` (up to 5 keywords), `limit` (integer, default `maxResults`, max 20), `namePrefix`, and `offset` (integer, default 0, clamped to 0-10000). Ranking is deterministic: exact normalized name, name prefix, name substring, name/description token hit count, then one-edit fuzzy fallback for Latin tokens, then name order. Names and queries are NFKC-normalized; camelCase, snake_case and kebab-case split into words; simple ASCII plurals fold; Chinese queries use `Intl.Segmenter('zh', { granularity: 'word' })` with a token fallback when unavailable; Chinese/English stopwords are ignored for keyword hits; skill-domain aliases only add candidate terms that still have to hit a real name/description token.
+- Results omit the skill body; descriptions are clipped at word/identifier boundaries (English backs off to whitespace/punctuation, Chinese prefers `Intl.Segmenter` word boundaries) within `descriptionMaxLength` (20-500, default 140). Total rendered text is budgeted to at most 2000 characters. Pages return `offset` and `next_offset` (number or null); when budget trimming drops trailing matches, `next_offset` points at the first omitted match (`offset + returned matches`), and the renderer adds a `More matches: call skill_search with the same queries and offset: N` hint. Out-of-range offsets and budget-emptied pages return explicit messages; empty cache, empty catalog, and no-match cases never invent names.
 - Reject decisions, missing catalogs, disabled mode, tool registration failure and rewrite errors fail open and return the original decision.
 - User-invoked `/skill` messages (`skill-invocation`) and ordinary messages are never touched.
 
@@ -63,6 +63,7 @@ The plugin exports a dependency-free standard `Config` schema (`~standard.valida
 
 ```js
 await tools.skill_search({ queries: ['pdf', 'table'], limit: 5 })
+await tools.skill_search({ queries: ['pdf', 'table'], limit: 5, offset: 5 })
 await tools.skill_search({ queries: ['PDFTools'], limit: 5 })
 await tools.skill_search({ namePrefix: 'office' })
 ```
@@ -127,4 +128,4 @@ node test/unit.test.mjs
 - **True catalog size measured on this machine:** the full 78-skill `<available_skills>` catalog is 18,654 characters; the new prompt is 143 characters (the previous short prompt was 190 characters, so this release saves another 47 characters per request). Approximate reduction from the full catalog is 18,511 characters (~5.3k tokens at 3.5 chars/token).
 - **Deep PTC schema typing:** `minimum`/`maximum` JSON-schema keywords degrade the whole tool's argument type to `unknown`; `limit` is clamped inside `execute`. Schema serialization remains about 579 characters.
 - **Credentialed virtual-DSH tests:** standard mode and Deep PTC both passed with real model calls; `/phase0-probe-skill`, old-session hydration and mid-session catalog updates were verified. The 28-test unit suite covers rewriting, metadata preservation, cache isolation/LRU, on-demand hydration, search ranking/tokens/fuzzy fallback, truncation, empty results, output budget, schema size, config validation and fail-open paths.
-- Release history: 0.2.0 was the first npm/GitHub release; 0.2.1 corrected its documentation; 0.2.2 added code optimizations; 0.3.0 widened `engines.dsh` for DSH 0.4.0-alpha.1 standard mode; 0.3.1 adds installation/feedback docs, Chinese README and issue templates (runtime unchanged).
+- Release history: 0.2.0 was the first npm/GitHub release; 0.2.1 corrected its documentation; 0.2.2 added code optimizations; 0.3.0 widened `engines.dsh` for DSH 0.4.0-alpha.1 standard mode; 0.3.1 adds installation/feedback docs, Chinese README and issue templates (runtime unchanged); 0.4.0 adds normalized retrieval (Chinese segmentation/aliases/stopwords), word-boundary summaries, offset/next_offset pagination and the per-entry index cache.

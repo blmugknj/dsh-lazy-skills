@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0] - 2026-12-26
+
+- `skill_search` retrieval: NFKC normalization, camelCase/snake_case/kebab-case splitting, simple ASCII plural folding, `Intl.Segmenter('zh', { granularity: 'word' })` Chinese word segmentation with token fallback, Chinese/English stopword filtering, and a skill-domain Chinese capability alias table. Aliases only extend candidate terms and still require real name/description token hits; tier 0-4, one-edit fuzzy matching, multi-query, `namePrefix`, and deterministic name ordering remain.
+- `clipDescription()` now clips at word/identifier boundaries (English backs off to whitespace/punctuation; Chinese prefers Segmenter word boundaries) within `descriptionMaxLength` (20-500, default 140), keeping later trigger phrases instead of first-sentence-only trimming.
+- `skill_search` adds optional `offset` (integer, default 0, clamped to 0-10000); results include `offset` and `next_offset` (number or null). Pagination runs after ranking and `namePrefix` filtering; the renderer prints `More matches: call skill_search with the same queries and offset: N`; when the 2000-character output budget pops trailing matches, `next_offset` is `offset + returned matches length`; out-of-range offsets and budget-emptied pages get explicit messages. Existing `total`/`matched`/`matches` fields keep their meaning.
+- Performance: the earlier synthetic 78-entry benchmark (10 realistic entries plus 68 padded entries, median 0.298 ms/call) was not representative. Re-measured on a real 77-entry catalog (median description length 164 chars, 56 entries with CJK): `searchCatalog` took 1.15-1.71 ms/call median (max p95 2.51 ms). Added a per-entry `WeakMap` index cache keyed by entry object and validated by `name`/`description` (catalog snapshot replacement or field change invalidates it); the same real-catalog benchmark after caching: overall median 0.0461 ms/call, max median 0.1337 ms, worst p95 0.2839 ms (16 scenarios x 1000 calls). Query preprocessing still runs once per `searchCatalog` call. Verified through the actual plugin harness path (`apply` → pre-step → `tool.execute`) on the same catalog: steady overall median 0.0506 ms/call, max p95 0.3099 ms (cold first calls max about 4.86 ms); cache snapshot and entry object identity are reused.
+- Tests: 37 unit tests pass (29 existing + 7 search/clipping/pagination/schema tests + 1 entry-index cache reuse/invalidation test).
+
 ## [0.3.1] - 2026-12-24
 
 - Added an installation/upgrade/uninstall section, feedback entry point and CI/npm badges to README; added concise Chinese README (`README.zh.md`, included in the npm package).
