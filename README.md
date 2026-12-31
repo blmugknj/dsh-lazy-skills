@@ -11,7 +11,7 @@ Standalone DeepSeek Harness companion plugin that replaces the model-visible ski
 
 **Version 0.4.2** — search and discovery upgrade: NFKC/identifier/plural normalization, Chinese `Intl.Segmenter` tokenization and skill-domain aliases, stopword filtering, word-boundary descriptions, `offset`/`next_offset` pagination with budget-aware hints, and a per-entry normalized index cache. Supports DSH 0.4.0-alpha.1 standard mode and retains DSH 0.3.0-rc.4 / Deep PTC 2.9.9 support. Source releases and changelog are published at https://github.com/blmugknj/dsh-lazy-skills. See CHANGELOG.md for 0.4.1 and 0.4.2 maintenance updates.
 
-On the maintainer machine this package is installed into the real profile through the local `link:` dependency. In that profile `dsh-lazy-tools-lite` already has `skill_search` in its `noDefer` list (see below). Restart DeepSeek Harness after installing or upgrading the plugin.
+On the maintainer machine this package is installed into the real profile through the local `link:` dependency. With `dsh-lazy-tools-lite` 0.3.0+, `skill_search` is protected from hiding automatically; older 0.2.x needs the manual `noDefer` entry described below. Restart DeepSeek Harness after installing or upgrading the plugin.
 
 ## Compatibility matrix
 
@@ -30,7 +30,7 @@ Engine range: `^0.3.0-rc.2 || >=0.4.0-alpha.1 <0.5.0-0`. `dsh-lazy-tools-lite@0.
 - **CLI (verified on an isolated profile):** `dsh plugin --profile <profile> add dsh-lazy-skills` (for example `--profile desktop`). Add a version such as `dsh-lazy-skills@0.4.0` to pin one. The bundle patch inserts the `lazy-skills` row and adds the bundle to the profile.
 - **Upgrade:** run the same add command with `dsh-lazy-skills@latest`, or update through Settings → Plugins, then restart. Back up `~/.dsh/profiles/<profile>/package.json` before any manual profile edit.
 - **Uninstall:** disable/remove it in Settings → Plugins, or remove `dsh-lazy-skills` from the profile's `dependencies` and `dsh.profile.bundles`, then restart. No other files need cleanup.
-- **If using `dsh-lazy-tools-lite`:** put `skill_search` in its `noDefer` list before restarting (see the full config below). Restart is required after install or upgrade.
+- **If using `dsh-lazy-tools-lite` 0.3.0+:** no manual configuration is needed; `skill_search` is protected automatically. With 0.2.x, add `skill_search` to its `noDefer` list before restarting. Restart is required after install or upgrade.
 - **Quick check:** after restart, call `skill_search({ queries: ["office"] })` and then `skill({ name: "office" })`.
 
 ## Feedback
@@ -76,14 +76,13 @@ The two plugins are complementary but independent (no code or package dependency
 
 - `dsh-lazy-tools-lite` masks long-tail **tool schemas** and provides `tool_search` / `defer_execute_tool` to reveal them on demand.
 - `dsh-lazy-skills` compresses the **skill catalog** and provides `skill_search` to discover skills on demand; the official `skill` tool still loads full instructions.
-- Their context savings stack, but there is one required configuration interaction: `dsh-lazy-tools-lite`'s default `Defer(*)` treats `skill_search` as an ordinary tool and hides it. While the skill catalog stays compressed, the model would then have no skill discovery tool. Add `skill_search` to the lazy-tools-lite row's `noDefer` list.
-- On the maintainer machine's real profile, `skill_search` has already been added to `dsh-lazy-tools-lite.noDefer` in `~/.dsh/profiles/desktop/cordis.patch.yml` (backup: `cordis.patch.yml.bak-dsh-lazy-skills-20261217-010500`).
-- If either plugin is removed, the other still works. If lazy-tools-lite settings are reapplied, keep `skill_search` in `noDefer`.
+- With `dsh-lazy-tools-lite` 0.3.0+, `skill_search` is protected from hiding automatically, so installing both plugins works without manual configuration. Older 0.2.x releases treat `skill_search` as an ordinary tool; for those add `skill_search` to `noDefer` (see the legacy config below).
+- If either plugin is removed, the other still works.
 - Verified in an isolated virtual DSH: with default lazy-tools-lite, `skill_search` was absent while `tool_search`/`defer_execute_tool` were present; after the config below, all were present and two consecutive turns showed one catalog and no errors. Deep PTC coexistence was also verified (`run_code`, `deep_ptc_tools`, typed `skill_search`).
 
-### Required lazy-tools-lite config
+### Legacy 0.2.x manual config
 
-Because writing either `defer` or `noDefer` replaces lazy-tools-lite's shipped preset, restate `defer: ['Defer(*)']` and every resident tool you want visible:
+For older `dsh-lazy-tools-lite` releases (before 0.3.0), put `skill_search` in `noDefer`. Because writing either `defer` or `noDefer` replaces lazy-tools-lite's shipped preset, restate `defer: ['Defer(*)']` and every resident tool you want visible:
 
 ```yaml
 - id: lazy-tools-lite

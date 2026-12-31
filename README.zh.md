@@ -15,7 +15,7 @@
 - 命令行（已在隔离 profile 验证）：`dsh plugin --profile <profile> add dsh-lazy-skills`（例如 `--profile desktop`）；指定版本用 `dsh-lazy-skills@0.4.0`。
 - 升级：再次执行 `dsh plugin --profile <profile> add dsh-lazy-skills@latest` 或通过插件设置更新，然后重启 DSH。
 - 卸载：在设置 → 插件中禁用/卸载，或从 profile 的 `dependencies` 与 `dsh.profile.bundles` 移除 `dsh-lazy-skills`，然后重启。
-- 配合 `dsh-lazy-tools-lite` 时，必须把 `skill_search` 加入其 `noDefer` 列表；因为写 `noDefer` 会整体替换预设，需同时保留 `defer: ['Defer(*)']` 和完整常驻名单（完整 YAML 见 [README](./README.md#required-lazy-tools-lite-config)）。本机 profile 已配置好。
+- 配合 `dsh-lazy-tools-lite` 0.3.0+ 时无需手工配置，`skill_search` 会自动保持可见。旧版 0.2.x 才需要把 `skill_search` 加入其 `noDefer` 列表；因为写 `noDefer` 会整体替换预设，需同时保留 `defer: ['Defer(*)']` 和完整常驻名单（旧版 YAML 见 [README](./README.md#legacy-02x-manual-config)）。
 
 ## 配置
 
