@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.2] - 2026-12-31
+
+- Fixed English plural normalization for `cases`, `responses`, `statuses`, `uses`, and `classes`; `cases` now matches `case-helper`.
+- Synced the package version assertion and added plural/search regression coverage.
+
+## [0.4.1] - 2026-12-29
+
+- Reused a module-level `Intl.Segmenter` instance by default while preserving injected segmenter implementations for tests.
+
 ## [0.4.0] - 2026-12-26
 
 - `skill_search` retrieval: NFKC normalization, camelCase/snake_case/kebab-case splitting, simple ASCII plural folding, `Intl.Segmenter('zh', { granularity: 'word' })` Chinese word segmentation with token fallback, Chinese/English stopword filtering, and a skill-domain Chinese capability alias table. Aliases only extend candidate terms and still require real name/description token hits; tier 0-4, one-edit fuzzy matching, multi-query, `namePrefix`, and deterministic name ordering remain.

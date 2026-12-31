@@ -556,7 +556,7 @@ test('Config standard schema validates values and fills defaults', () => {
 test('package engines accept DSH 0.3 rc and 0.4 alpha', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.engines.dsh, '^0.3.0-rc.2 || >=0.4.0-alpha.1 <0.5.0-0');
-  assert.equal(pkg.version, '0.4.0');
+  assert.equal(pkg.version, '0.4.2');
 });
 
 test('search quality: NFKC, separators, acronym plurals and plural folding', () => {
@@ -576,6 +576,8 @@ test('search quality: NFKC, separators, acronym plurals and plural folding', () 
   assert.equal(result.matches[0] && result.matches[0].name, 'pdf-tools');
   assert.deepEqual(toSearchTokens('PDFs APIs supercalifragilistic'), ['pdf', 'api', 'supercalifragilistic']);
   assert.equal(normalizeName('ＰＤＦ＿ＴＯＯＬＳ'), 'pdftools');
+  assert.deepEqual(toSearchTokens('cases responses statuses uses classes'), ['case', 'response', 'status', 'use', 'class']);
+  assert.equal(searchCatalog([{ name: 'case-helper', description: 'Single case' }], { queries: ['cases'] }, config).matched, 1);
   assert.deepEqual(toSearchTokens('papers skills boxes categories classes status analysis'), ['paper', 'skill', 'box', 'category', 'class', 'status', 'analysis']);
 });
 

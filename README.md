@@ -9,7 +9,7 @@ Standalone DeepSeek Harness companion plugin that replaces the model-visible ski
 
 ## Status
 
-**Version 0.4.0** — search and discovery upgrade: NFKC/identifier/plural normalization, Chinese `Intl.Segmenter` tokenization and skill-domain aliases, stopword filtering, word-boundary descriptions, `offset`/`next_offset` pagination with budget-aware hints, and a per-entry normalized index cache. Supports DSH 0.4.0-alpha.1 standard mode and retains DSH 0.3.0-rc.4 / Deep PTC 2.9.9 support. Published on GitHub (https://github.com/blmugknj/dsh-lazy-skills, release v0.4.0) and npm (`dsh-lazy-skills@0.4.0`).
+**Version 0.4.2** — search and discovery upgrade: NFKC/identifier/plural normalization, Chinese `Intl.Segmenter` tokenization and skill-domain aliases, stopword filtering, word-boundary descriptions, `offset`/`next_offset` pagination with budget-aware hints, and a per-entry normalized index cache. Supports DSH 0.4.0-alpha.1 standard mode and retains DSH 0.3.0-rc.4 / Deep PTC 2.9.9 support. Source releases and changelog are published at https://github.com/blmugknj/dsh-lazy-skills. See CHANGELOG.md for 0.4.1 and 0.4.2 maintenance updates.
 
 On the maintainer machine this package is installed into the real profile through the local `link:` dependency. In that profile `dsh-lazy-tools-lite` already has `skill_search` in its `noDefer` list (see below). Restart DeepSeek Harness after installing or upgrading the plugin.
 

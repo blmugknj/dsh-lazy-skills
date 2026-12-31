@@ -162,7 +162,7 @@ function splitIdentifier(value) {
 function singularizeToken(token) {
   if (!/^[a-z0-9]+$/.test(token) || token.length <= 3) return token;
   if (token.endsWith('ies') && token.length > 4) return `${token.slice(0, -3)}y`;
-  if (/(?:s|x|z|ch|sh)es$/.test(token) && token.length > 4) return token.slice(0, -2);
+  if (/(?:ss|^status|x|z|ch|sh)es$/.test(token) && token.length > 4) return token.slice(0, -2);
   if (token.endsWith('s') && !/(?:ss|us|is)$/.test(token)) return token.slice(0, -1);
   return token;
 }
@@ -222,11 +222,20 @@ const ALIASES = Object.freeze({
 const CJK_RE = /[\p{Script=Han}]/u;
 const ASCII_WORD_RE = /^[a-z0-9]+$/;
 
+const DefaultSegmenter = globalThis.Intl?.Segmenter;
+let defaultSegmenter;
+function segmenterFor(SegmenterImpl) {
+  if (typeof SegmenterImpl !== 'function') return null;
+  if (SegmenterImpl !== DefaultSegmenter) return new SegmenterImpl('zh', { granularity: 'word' });
+  if (defaultSegmenter === undefined) defaultSegmenter = new SegmenterImpl('zh', { granularity: 'word' });
+  return defaultSegmenter;
+}
+
 export function segmentWords(text, SegmenterImpl = globalThis.Intl?.Segmenter) {
   const normalized = String(text).normalize('NFKC').toLowerCase();
   if (typeof SegmenterImpl !== 'function') return toSearchTokens(normalized);
   try {
-    const segmenter = new SegmenterImpl('zh', { granularity: 'word' });
+    const segmenter = segmenterFor(SegmenterImpl);
     const words = [];
     for (const part of segmenter.segment(normalized)) {
       if (part.isWordLike === false || part.segment.trim() === '') continue;
@@ -317,7 +326,8 @@ function lastBoundary(text, budget) {
 function lastSegmentBoundary(text, budget, SegmenterImpl) {
   if (typeof SegmenterImpl !== 'function') return -1;
   try {
-    const segmenter = new SegmenterImpl('zh', { granularity: 'word' });
+    const segmenter = segmenterFor(SegmenterImpl);
+    if (segmenter === null) return -1;
     let boundary = -1;
     for (const part of segmenter.segment(text)) {
       const end = part.index + part.segment.length;
