@@ -4,12 +4,15 @@
 // message remain untouched. skill_search reads the per-agent cached entries.
 
 export const inject = ['tools'];
+const SETTINGS_ROUTE = '/plugins/dsh-lazy-skills/settings';
+const MAX_RESIDENT_SKILLS = 200;
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: true,
   maxResults: 8,
   descriptionMaxLength: 140,
   searchTool: true,
+  residentSkills: [],
   debug: false,
 });
 
@@ -20,6 +23,19 @@ const MAX_QUERY_COUNT = 5;
 const MAX_OUTPUT_CHARS = 2000;
 const MIN_DESCRIPTION_MAX_LENGTH = 20;
 const MAX_DESCRIPTION_MAX_LENGTH = 500;
+
+function normalizeStringList(value, maxItems = MAX_RESIDENT_SKILLS) {
+  if (!Array.isArray(value)) return [];
+  const out = []; const seen = new Set();
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const name = item.trim();
+    if (!name || name.length > 120 || seen.has(name)) continue;
+    seen.add(name); out.push(name);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
 
 function clampInteger(value, fallback, min, max) {
   return Number.isInteger(value) && value >= min && value <= max ? value : fallback;
@@ -32,6 +48,7 @@ export function resolveConfig(raw) {
     maxResults: Number.isInteger(input.maxResults) ? Math.min(Math.max(input.maxResults, 1), MAX_RESULTS_LIMIT) : DEFAULT_CONFIG.maxResults,
     descriptionMaxLength: clampInteger(input.descriptionMaxLength, DEFAULT_CONFIG.descriptionMaxLength, MIN_DESCRIPTION_MAX_LENGTH, MAX_DESCRIPTION_MAX_LENGTH),
     searchTool: typeof input.searchTool === 'boolean' ? input.searchTool : DEFAULT_CONFIG.searchTool,
+    residentSkills: normalizeStringList(input.residentSkills),
     debug: input.debug === true,
   };
 }
@@ -43,6 +60,7 @@ const CONFIG_SCHEMA = {
     maxResults: { type: 'integer', meta: { default: 8, description: 'Default skill_search result count (1-20).' } },
     descriptionMaxLength: { type: 'integer', meta: { default: 140, description: 'Per-result description truncation (20-500).' } },
     searchTool: { type: 'boolean', meta: { default: true, description: 'Register skill_search; false also disables catalog compression.' } },
+    residentSkills: { type: 'array', items: { type: 'string' }, meta: { default: [], description: 'Skill names kept visible in the condensed catalog.' } },
     debug: { type: 'boolean', meta: { default: false, description: 'Log rewrite counts and error summaries only.' } },
   },
   additionalProperties: false,
@@ -66,15 +84,18 @@ export const Config = {
       for (const key of ['enabled', 'searchTool', 'debug']) if (input[key] !== undefined && typeof input[key] !== 'boolean') issues.push({ message: `${key} must be a boolean`, path: [key] });
       if (input.maxResults !== undefined && (!Number.isInteger(input.maxResults) || input.maxResults < 1 || input.maxResults > MAX_RESULTS_LIMIT)) issues.push({ message: `maxResults must be an integer between 1 and ${MAX_RESULTS_LIMIT}`, path: ['maxResults'] });
       if (input.descriptionMaxLength !== undefined && (!Number.isInteger(input.descriptionMaxLength) || input.descriptionMaxLength < MIN_DESCRIPTION_MAX_LENGTH || input.descriptionMaxLength > MAX_DESCRIPTION_MAX_LENGTH)) issues.push({ message: `descriptionMaxLength must be an integer between ${MIN_DESCRIPTION_MAX_LENGTH} and ${MAX_DESCRIPTION_MAX_LENGTH}`, path: ['descriptionMaxLength'] });
+      if (input.residentSkills !== undefined && (!Array.isArray(input.residentSkills) || input.residentSkills.some(name => typeof name !== 'string' || !name.trim() || name.length > 120))) issues.push({ message: 'residentSkills must be an array of non-empty strings (max 120 chars)', path: ['residentSkills'] });
       if (issues.length > 0) return { issues };
       return { value: resolveConfig(input) };
     },
   },
 };
 
-export function catalogPrompt(count) {
+export function catalogPrompt(count, residentEntries = []) {
   const label = `${count} skill${count === 1 ? '' : 's'}`;
-  return `Skill catalog hidden (${label}). Use skill_search({queries:["kw"]}) to find a skill, then skill({name:"exact-name"}). User /skill still works.`;
+  const base = `Skill catalog hidden (${label}). Use skill_search({queries:["kw"]}) to find a skill, then skill({name:"exact-name"}). User /skill still works.`;
+  if (!Array.isArray(residentEntries) || residentEntries.length === 0) return base;
+  return base + '\nResident skills (kept visible):\n' + residentEntries.map(entry => `- ${entry.name}: ${entry.description || ''}`).join('\n');
 }
 
 export function agentCacheKey(agent) {
@@ -139,7 +160,9 @@ export function transformDecision(decision, { agentKey, cache, config = DEFAULT_
     if (cache !== undefined && agentKey !== undefined) cache.set(agentKey, entries);
     rewritten += 1;
     totalEntries += entries.length;
-    return { ...message, content: [{ type: 'text', text: catalogPrompt(entries.length) }] };
+    const residentNames = new Set(Array.isArray(config.residentSkills) ? config.residentSkills : []);
+    const residentEntries = entries.filter(entry => residentNames.has(entry.name)).map(entry => ({ name: entry.name, description: clipDescription(entry.description, config.descriptionMaxLength) }));
+    return { ...message, content: [{ type: 'text', text: catalogPrompt(entries.length, residentEntries) }] };
   });
   if (rewritten === 0) return decision;
   if (config.debug === true) report(logger, 'info', `[lazy-skills] rewrote ${rewritten} catalog message(s), ${totalEntries} entries`);
@@ -534,6 +557,132 @@ export function createSearchTool({ cache, config } = {}) {
   };
 }
 
+function isLoopbackAddress(addr) { return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'; }
+function isAllowedHostname(hostname) { return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]' || hostname === '::1'; }
+function sendJson(res, status, body) { const payload = JSON.stringify(body); res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(payload), 'Cache-Control': 'no-store' }); res.end(payload); }
+function requireLoopback(req, res) {
+  if (!isLoopbackAddress(req.socket && req.socket.remoteAddress)) { sendJson(res, 403, { ok: false, error: 'forbidden' }); return false; }
+  let hostName = ''; try { hostName = new URL('http://' + ((req.headers && req.headers.host) || '')).hostname; } catch {}
+  if (!isAllowedHostname(hostName)) { sendJson(res, 403, { ok: false, error: 'host-not-trusted' }); return false; }
+  if (req.headers && req.headers.origin) { let originName = ''; try { originName = new URL(req.headers.origin).hostname; } catch {} if (!isAllowedHostname(originName)) { sendJson(res, 403, { ok: false, error: 'origin-not-trusted' }); return false; } }
+  return true;
+}
+function readJsonBody(req, limit = 32768) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0; let settled = false;
+    const fail = (err) => { if (!settled) { settled = true; reject(err); } };
+    req.on('data', (chunk) => { size += chunk.length; if (size > limit) { fail(Object.assign(new Error('请求体过大'), { status: 413 })); return; } chunks.push(chunk); });
+    req.on('end', () => { if (settled) return; settled = true; const text = Buffer.concat(chunks).toString('utf8').trim(); if (!text) { resolve({}); return; } try { const parsed = JSON.parse(text); resolve(parsed && typeof parsed === 'object' ? parsed : {}); } catch { reject(Object.assign(new Error('请求体不是合法 JSON'), { status: 400 })); } });
+    req.on('error', fail);
+  });
+}
+async function listAvailableSkills(ctx) {
+  let registry;
+  try { registry = typeof ctx.get === 'function' ? ctx.get('skills') : ctx.skills; } catch { return undefined; }
+  if (!registry || typeof registry.list !== 'function') return undefined;
+  try {
+    const entries = await registry.list();
+    if (!Array.isArray(entries)) return [];
+    return entries.filter(entry => entry && typeof entry.name === 'string').map(entry => ({ name: entry.name, description: typeof entry.description === 'string' ? entry.description : '' })).sort((a, b) => a.name.localeCompare(b.name));
+  } catch { return undefined; }
+}
+function buildSkillsSettingsPayload(rawConfig, skills, ctx) {
+  const config = resolveConfig(rawConfig);
+  const resident = new Set(config.residentSkills);
+  let canEdit = false;
+  try { canEdit = Boolean(ctx.fiber && ctx.fiber.entry && typeof ctx.get === 'function' && ctx.get('configEditor')); } catch {}
+  return { ok: true, skills: skills.map(skill => ({ name: skill.name, description: skill.description, resident: resident.has(skill.name) })), config: { enabled: config.enabled, searchTool: config.searchTool, residentSkills: config.residentSkills.slice() }, enabled: config.enabled && config.searchTool, canEdit };
+}
+function buildSkillsConfigUpdate(current, residentSkills, knownNames) {
+  if (!Array.isArray(residentSkills)) throw Object.assign(new Error('residentSkills 必须是技能名数组'), { status: 400 });
+  if (!(knownNames instanceof Set)) knownNames = new Set(Array.isArray(knownNames) ? knownNames : []);
+  const selected = []; const seen = new Set();
+  for (const raw of residentSkills) {
+    if (typeof raw !== 'string') throw Object.assign(new Error('技能名必须是字符串'), { status: 400 });
+    const name = raw.trim();
+    if (!name || name.length > 120) throw Object.assign(new Error('技能名无效或过长'), { status: 400 });
+    if (!knownNames.has(name)) throw Object.assign(new Error('未找到技能：' + name), { status: 400 });
+    if (!seen.has(name)) { seen.add(name); selected.push(name); if (selected.length > MAX_RESIDENT_SKILLS) throw Object.assign(new Error('常驻技能数量过多'), { status: 400 }); }
+  }
+  return { ...(current && typeof current === 'object' ? current : {}), residentSkills: selected };
+}
+function makeSkillsSettingsHandler(ctx, rawConfig) {
+  return async (req, res) => {
+    if (!requireLoopback(req, res)) return;
+    if (req.method === 'GET') {
+      const skills = await listAvailableSkills(ctx);
+      if (skills === undefined) { sendJson(res, 503, { ok: false, error: '技能目录服务不可用' }); return; }
+      sendJson(res, 200, buildSkillsSettingsPayload(rawConfig, skills, ctx)); return;
+    }
+    if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'method not allowed' }); return; }
+    let body;
+    try { body = await readJsonBody(req); } catch (error) { sendJson(res, error.status || 400, { ok: false, error: error.message || String(error) }); return; }
+    const entry = ctx.fiber && ctx.fiber.entry;
+    let editor; try { editor = typeof ctx.get === 'function' ? ctx.get('configEditor') : undefined; } catch {}
+    if (!entry || !editor || typeof editor.edit !== 'function') { sendJson(res, 503, { ok: false, error: '当前 DSH profile 不支持保存配置' }); return; }
+    const skills = await listAvailableSkills(ctx);
+    if (skills === undefined) { sendJson(res, 503, { ok: false, error: '技能目录服务不可用' }); return; }
+    try {
+      const updated = await editor.edit(entry, current => buildSkillsConfigUpdate(current, body.residentSkills, new Set(skills.map(skill => skill.name))));
+      sendJson(res, 200, { ok: true, config: resolveConfig(updated) });
+    } catch (error) { sendJson(res, Number.isInteger(error && error.status) ? error.status : 409, { ok: false, error: error && error.message ? error.message : String(error) }); }
+  };
+}
+function registerSkillsSettingsRoutes(ctx, rawConfig) {
+  if (typeof ctx.inject !== 'function') return;
+  try {
+    ctx.inject(['webServer'], function (wctx) {
+      if (!wctx || typeof wctx.effect !== 'function') return;
+      wctx.effect(function () {
+        if (!wctx.webServer || typeof wctx.webServer.register !== 'function') return;
+        const dispose = wctx.webServer.register({ kind: 'exact', path: SETTINGS_ROUTE, auth: 'anonymous', handler: makeSkillsSettingsHandler(ctx, rawConfig) });
+        return function () { try { if (typeof dispose === 'function') dispose(); } catch {} };
+      }, 'lazy-skills.settings');
+    });
+  } catch (error) { try { ctx.logger.warn('lazy-skills: settings route skipped: ' + errorSummary(error)); } catch {} }
+}
+function createSkillsSettingsTool(ctx, rawConfig) {
+  return {
+    name: 'lazy_skills_settings',
+    description: 'Read or change skills kept visible in the condensed DeepSeek Harness skill catalog. Use action=get to inspect current settings; add/remove/set/reset updates persistent profile config via configEditor (never edits plugin source).',
+    parameters: { type: 'object', additionalProperties: false, properties: { action: { type: 'string', enum: ['get', 'add', 'remove', 'set', 'reset'], description: 'get current settings; add/remove names; set full list; reset to none.' }, skills: { type: 'array', items: { type: 'string' }, description: 'Skill names for add/remove/set.' } }, required: ['action'] },
+    isConcurrencySafe: () => false,
+    output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: value && typeof value.text === 'string' ? value.text : JSON.stringify(value) }] },
+    execute: async (args, exec) => {
+      const action = args && typeof args.action === 'string' ? args.action : '';
+      if ((action === 'add' || action === 'remove' || action === 'set') && (!args || !Array.isArray(args.skills))) {
+        return { ok: false, error: 'skills must be an explicit array for action=' + action, text: 'Error: skills must be an explicit array (use skills: [] to clear)' };
+      }
+      const names = args && Array.isArray(args.skills) ? args.skills : [];
+      const available = await listAvailableSkills(ctx);
+      if (available === undefined) return { ok: false, error: '技能目录服务不可用', text: 'Error: 技能目录服务不可用' };
+      if (action === 'get') {
+        const cfg = resolveConfig(rawConfig);
+        return { ok: true, enabled: cfg.enabled && cfg.searchTool, residentSkills: cfg.residentSkills.slice(), skills: available.map(skill => ({ ...skill, resident: cfg.residentSkills.includes(skill.name) })), text: 'Resident skills: ' + (cfg.residentSkills.join(', ') || '(none)') + '; available: ' + available.length };
+      }
+      if (!['add', 'remove', 'set', 'reset'].includes(action)) return { ok: false, error: 'unknown action', text: 'Error: action must be get/add/remove/set/reset' };
+      const entry = ctx.fiber && ctx.fiber.entry;
+      let editor; try { editor = typeof ctx.get === 'function' ? ctx.get('configEditor') : undefined; } catch {}
+      if (!entry || !editor || typeof editor.edit !== 'function') return { ok: false, error: '当前 DSH profile 不支持保存配置', text: 'Error: configEditor unavailable' };
+      const known = new Set(available.map(skill => skill.name));
+      let updated;
+      try {
+        updated = await editor.edit(entry, current => {
+          const cfg = resolveConfig(current);
+          let selected;
+          if (action === 'reset') selected = [];
+          else if (action === 'add') selected = cfg.residentSkills.concat(names);
+          else if (action === 'remove') { const drop = new Set(names); selected = cfg.residentSkills.filter(name => !drop.has(name)); }
+          else selected = names;
+          return buildSkillsConfigUpdate(current, selected, known);
+        });
+      } catch (error) { return { ok: false, error: error && error.message ? error.message : String(error), text: 'Error: ' + (error && error.message ? error.message : String(error)) }; }
+      const cfg = resolveConfig(updated);
+      return { ok: true, residentSkills: cfg.residentSkills.slice(), text: 'Resident skills updated: ' + (cfg.residentSkills.join(', ') || '(none)') };
+    },
+  };
+}
+
 export function apply(ctx, rawConfig = {}) {
   const config = resolveConfig(rawConfig);
   const cache = createCatalogCache();
@@ -559,10 +708,18 @@ export function apply(ctx, rawConfig = {}) {
       report(ctx.logger, 'warn', 'lazy-skills: tools service is unavailable; catalog left unchanged');
     }
   }
+  if (config.enabled && typeof ctx.tools?.register === 'function' && typeof ctx.get === 'function' && ctx.fiber && ctx.fiber.entry) {
+    try {
+      const registerSettings = () => ctx.tools.register(createSkillsSettingsTool(ctx, rawConfig));
+      if (typeof ctx.effect === 'function') ctx.effect(registerSettings, 'lazy-skills.settings-tool');
+      else registerSettings();
+    } catch (error) { report(ctx.logger, 'warn', '[lazy-skills] settings tool registration failed: ' + errorSummary(error)); }
+  }
   if (typeof ctx.on !== 'function') {
     report(ctx.logger, 'warn', 'lazy-skills: context has no event API; inactive');
     return;
   }
+  registerSkillsSettingsRoutes(ctx, rawConfig);
   ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next();
     try {
@@ -602,6 +759,11 @@ export const __testing = {
   toSearchTokens,
   segmentWords,
   expandQueryTerms,
+  SETTINGS_ROUTE,
+  listAvailableSkills,
+  buildSkillsSettingsPayload,
+  buildSkillsConfigUpdate,
+  createSkillsSettingsTool,
   buildEntryIndex,
   STOPWORDS,
   ALIASES,

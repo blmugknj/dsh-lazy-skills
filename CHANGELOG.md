@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.0] - 2027-01-01
+
+### Added
+- `residentSkills` config for keeping selected skill summaries visible in the condensed catalog.
+- Unified **懒加载** settings page (standalone, or merged into the tools page as a **技能** tab when both plugins are installed).
+- `lazy_skills_settings` agent tool for get/add/remove/set/reset through `configEditor`.
+- `enabled: false` now skips registering `lazy_skills_settings` as well as `skill_search`.
+- Local-only settings API and regression tests.
+
 ## [0.4.2] - 2026-12-31
 
 - Fixed English plural normalization for `cases`, `responses`, `statuses`, `uses`, and `classes`; `cases` now matches `case-helper`.

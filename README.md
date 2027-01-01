@@ -9,7 +9,7 @@ Standalone DeepSeek Harness companion plugin that replaces the model-visible ski
 
 ## Status
 
-**Version 0.4.2** — search and discovery upgrade: NFKC/identifier/plural normalization, Chinese `Intl.Segmenter` tokenization and skill-domain aliases, stopword filtering, word-boundary descriptions, `offset`/`next_offset` pagination with budget-aware hints, and a per-entry normalized index cache. Supports DSH 0.4.0-alpha.1 standard mode and retains DSH 0.3.0-rc.4 / Deep PTC 2.9.9 support. Source releases and changelog are published at https://github.com/blmugknj/dsh-lazy-skills. See CHANGELOG.md for 0.4.1 and 0.4.2 maintenance updates.
+**Version 0.5.0** — search and discovery upgrade: NFKC/identifier/plural normalization, Chinese `Intl.Segmenter` tokenization and skill-domain aliases, stopword filtering, word-boundary descriptions, `offset`/`next_offset` pagination with budget-aware hints, and a per-entry normalized index cache. Supports DSH 0.4.0-alpha.1 standard mode and retains DSH 0.3.0-rc.4 / Deep PTC 2.9.9 support. Source releases and changelog are published at https://github.com/blmugknj/dsh-lazy-skills. See CHANGELOG.md for 0.4.1 and 0.5.0 maintenance updates.
 
 On the maintainer machine this package is installed into the real profile through the local `link:` dependency. With `dsh-lazy-tools-lite` 0.3.0+, `skill_search` is protected from hiding automatically; older 0.2.x needs the manual `noDefer` entry described below. Restart DeepSeek Harness after installing or upgrading the plugin.
 
@@ -47,7 +47,14 @@ The plugin exports a dependency-free standard `Config` schema (`~standard.valida
 | `maxResults` | `8` | Default `skill_search` result count (1-20). |
 | `descriptionMaxLength` | `140` | Per-result description truncation (20-500). |
 | `searchTool` | `true` | Register `skill_search`. When `false`, catalog compression is also disabled so the model never sees a hint for a missing tool. |
+| `residentSkills` | `[]` | Skill names kept visible in the condensed catalog. Full skill bodies still load on demand via `skill({name})`. |
 | `debug` | `false` | Logs rewrite counts and error summaries only. |
+
+## Settings page and AI tool
+
+When `dsh-lazy-tools-lite` is installed, open **Settings → 懒加载** and use the **技能** tab; the page lists skills and lets you check which ones stay visible in the condensed catalog. When installed alone, this plugin registers the same **懒加载** settings entry itself. When both plugins are installed, the tools plugin owns one page with both tabs and this client does not register a duplicate section.
+
+The host also registers the `lazy_skills_settings` agent tool: `action: get` lists current residents and available skills; `add` / `remove` / `set` / `reset` update `residentSkills` in the current profile through `configEditor`, so upgrades do not overwrite the choice and no source patch is needed.
 
 ## Behavior
 

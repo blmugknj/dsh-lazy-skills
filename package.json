@@ -1,6 +1,6 @@
 {
   "name": "dsh-lazy-skills",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Context-efficient skill catalogs for DeepSeek Harness: keeps only a short discovery hint in the model-visible catalog and preserves structured skill entries for consumers.",
   "license": "MIT",
   "author": "dsh-lazy-skills contributors",
@@ -18,16 +18,18 @@
     "dsh": "^0.3.0-rc.2 || >=0.4.0-alpha.1 <0.5.0-0"
   },
   "scripts": {
-    "test": "node test/unit.test.mjs",
-    "check": "node --check index.js"
+    "test": "node test/unit.test.mjs && node test/settings.test.mjs",
+    "check": "node --check index.js && node --check lib/client.js"
   },
   "exports": {
     ".": "./index.js",
+    "./client": "./lib/client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
+    "lib",
     "cordis.patch.yml",
     "locale",
     "icon.svg",
@@ -39,6 +41,13 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
     }
   },
   "repository": {

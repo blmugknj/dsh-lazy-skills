@@ -545,7 +545,7 @@ test('Config standard schema validates values and fills defaults', () => {
   const schema = Config['~standard'];
   assert.equal(schema.version, 1);
   assert.deepEqual(schema.validate({}).value, DEFAULT_CONFIG);
-  assert.deepEqual(schema.validate({ enabled: false, maxResults: 5, descriptionMaxLength: 80, searchTool: false, debug: true }).value, { enabled: false, maxResults: 5, descriptionMaxLength: 80, searchTool: false, debug: true });
+  assert.deepEqual(schema.validate({ enabled: false, maxResults: 5, descriptionMaxLength: 80, searchTool: false, debug: true }).value, { enabled: false, maxResults: 5, descriptionMaxLength: 80, searchTool: false, residentSkills: [], debug: true });
   assert.ok(Array.isArray(schema.validate('bad').issues));
   assert.ok(schema.validate({ maxResults: 0 }).issues.length > 0);
   assert.ok(schema.validate({ descriptionMaxLength: 600 }).issues.length > 0);
@@ -556,7 +556,7 @@ test('Config standard schema validates values and fills defaults', () => {
 test('package engines accept DSH 0.3 rc and 0.4 alpha', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.engines.dsh, '^0.3.0-rc.2 || >=0.4.0-alpha.1 <0.5.0-0');
-  assert.equal(pkg.version, '0.4.2');
+  assert.equal(pkg.version, '0.5.0');
 });
 
 test('search quality: NFKC, separators, acronym plurals and plural folding', () => {
